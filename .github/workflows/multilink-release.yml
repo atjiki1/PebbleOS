@@ -166,6 +166,9 @@ jobs:
             base=$(basename "$f")
             cp "$f" "../out/${base/_${TAG}_/_${RELEASE}_}"
           done
+          # Symbols and log dictionary, to read crash reports and watch logs of this build
+          cp build/pebbleos.elf "../out/debug_${name}_slot0.elf"
+          cp build/log.dict.json "../out/debug_${name}_slot0_loghash_dict.json"
           # The strings of this firmware, for the language pack builds
           if [ "${name}" = "obelix_pvt" ]; then
             cp build/pebbleos.pot ../out/
