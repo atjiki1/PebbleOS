@@ -1093,6 +1093,7 @@ static ANCSCharacteristic prv_get_id_for_characteristic(
 
 static void prv_put_ancs_disconnected_event(void) {
 #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  ancs_notifications_forget_session(prv_is_secondary_client());
   if (prv_is_secondary_client()) {
     return;
   }
@@ -1568,6 +1569,7 @@ void ancs_secondary_destroy(void) {
   }
   prv_select_client(s_secondary_ancs_client);
   prv_client_teardown();
+  ancs_notifications_forget_session(true /* is_secondary */);
   pbl_free(s_secondary_ancs_client);
   s_secondary_ancs_client = nullptr;
   prv_restore_gateway_client();

@@ -61,4 +61,9 @@ void ancs_notifications_handle_access_denied(void);
  */
 void ancs_notifications_handle_session_lost(void);
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! Forgets which notifications came over the phone's (or the secondary device's) connection
+void ancs_notifications_forget_session(bool is_secondary);
+#endif
+
 /** @} */
