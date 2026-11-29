@@ -427,6 +427,54 @@ static bool prv_should_ignore_notification(uint32_t uid, time_t timestamp,
   return false;
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+// iOS numbers notifications again after a reconnection, so a removal only matches notifications
+// received over the current connection.
+#define SESSION_UID_COUNT 128
+static uint32_t s_session_uids[SESSION_UID_COUNT];
+static uint32_t s_session_uid_used[SESSION_UID_COUNT / 32];
+static uint8_t s_session_uid_next;
+
+static bool prv_session_uid_used(unsigned int index) {
+  return (s_session_uid_used[index / 32] & (1UL << (index % 32))) != 0;
+}
+
+static void prv_session_uid_set_used(unsigned int index, bool used) {
+  if (used) {
+    s_session_uid_used[index / 32] |= (1UL << (index % 32));
+  } else {
+    s_session_uid_used[index / 32] &= ~(1UL << (index % 32));
+  }
+}
+
+static bool prv_session_has_uid(uint32_t uid) {
+  for (unsigned int i = 0; i < SESSION_UID_COUNT; i++) {
+    if (prv_session_uid_used(i) && (s_session_uids[i] == uid)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void prv_session_remember_uid(uint32_t uid) {
+  if (prv_session_has_uid(uid)) {
+    return;
+  }
+  s_session_uids[s_session_uid_next] = uid;
+  prv_session_uid_set_used(s_session_uid_next, true);
+  s_session_uid_next = (s_session_uid_next + 1) % SESSION_UID_COUNT;
+}
+
+void ancs_notifications_forget_session(bool is_secondary) {
+  for (unsigned int i = 0; i < SESSION_UID_COUNT; i++) {
+    if (prv_session_uid_used(i) &&
+        (((s_session_uids[i] & ANCS_SECONDARY_UID_FLAG) != 0) == is_secondary)) {
+      prv_session_uid_set_used(i, false);
+    }
+  }
+}
+#endif
+
 void ancs_notifications_handle_message(uint32_t uid, ANCSProperty properties,
                                        ANCSAttribute **notif_attributes,
                                        ANCSAttribute **app_attributes) {
@@ -533,6 +581,9 @@ void ancs_notifications_handle_message(uint32_t uid, ANCSProperty properties,
   notification->header.ancs_notif = true;
   notification->header.silent = ((properties & ANCSProperty_Silent) != 0);
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_session_remember_uid(uid);
+#endif
   notification_storage_lock();
 #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
   Uuid stored_id = {};
@@ -611,6 +662,16 @@ void ancs_notifications_handle_notification_removed(uint32_t ancs_uid, ANCSPrope
   if (!ios_9) {
     return;
   }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (!prv_session_has_uid(ancs_uid)) {
+    PBL_LOG_DBG("Removal of a notification from an earlier connection: %" PRIu32, ancs_uid);
+    if (properties & ANCSProperty_IncomingCall) {
+      ancs_phone_call_handle_removed(ancs_uid, ios_9);
+    }
+    return;
+  }
+#endif
 
   Uuid *notification_id = pbl_malloc_check(sizeof(Uuid));
 
