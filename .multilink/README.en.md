@@ -54,8 +54,18 @@ Two settings under Settings → Notifications. Both take Never / 1 Day / 1 Week 
 - Dismissing that card also dismisses the earlier messages it shows, on the iPhone and iPad as
   well. Closing it with Back dismisses nothing.
 
-Notifications are stored the same way as in the official firmware: one by one, and the oldest are
-removed first when storage is full.
+As in the official firmware, notifications are stored one by one, and the oldest are removed
+first when storage is full.
+
+**Notifications survive a restart**: the official firmware clears the stored notifications every
+time the watch starts. This firmware keeps them when the watch is switched off and on, restarts
+after an error, or starts again after the battery ran out.
+- Installing new firmware still clears them. The build ID of the firmware that stored them is
+  recorded and compared.
+- Stored notifications that look corrupt are cleared.
+- iOS numbers its notifications again after a reconnection, so a notification removed on the
+  iPhone or iPad only removes notifications received over the current connection. A kept
+  notification is never dismissed by mistake because of a reused number.
 
 ## 3. The "Apps" folder in the launcher
 
@@ -106,10 +116,11 @@ removed first when storage is full.
 | 0009 | Group iOS notifications by sender; how groups and single rows open |
 | 0010 | Show a sender's earlier messages in the popup (Popup by Sender) |
 | 0011 | Gather installed apps in an "Apps" folder after Settings, sorted by name |
+| 0012 | Keep notifications over a restart (cleared on firmware install); apply removals to this connection's notifications only |
 
 The code lives in two branches:
 - `multi-link-experiment`: development history of 0001-0008
-- `ml-grouping`: 0001-0011 on top of the latest official tag
+- `ml-grouping`: 0001-0012 on top of the latest official tag
 
 To regenerate the patches:
 
@@ -122,6 +133,8 @@ To regenerate the patches:
   settings sync and voice replies work through the phone only.
 - A sleeping iPad can take a few minutes to reconnect. Opening Settings → Bluetooth on the iPad
   connects it right away.
-- Restarting the watch clears all stored notifications, as in the official firmware.
+- Installing firmware clears all stored notifications.
+- Notifications received before the watch restarted stay on the watch even when removed on the
+  iPhone or iPad.
 
 This is a personal build and is not officially supported.
