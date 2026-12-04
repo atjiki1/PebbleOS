@@ -102,6 +102,12 @@ bool is_remote_connected(StoredRemote *remote) {
 static int remote_comparator(void *remote_data, void *other_data) {
   StoredRemote *remote = remote_data;
   StoredRemote *other = other_data;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // The phone first, then the second device
+  if (remote->is_secondary != other->is_secondary) {
+    return remote->is_secondary ? 1 : -1;
+  }
+#endif
   if (is_remote_connected(remote) != is_remote_connected(other)) {
     return is_remote_connected(remote) ? -1 : 1;
   } else {
@@ -139,6 +145,9 @@ static void prv_add_ble_remote(const struct pbl_bt_bond_info *info, void *contex
                                      bt_bonding_get_peer_name(&info->addr, name) ? name : nullptr);
 
   remote->ble.connected = bt_link_is_connected_to(&info->addr);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  remote->is_secondary = bt_bonding_is_secondary(&info->addr);
+#endif
 
   add_remote(data, remote);
 }
