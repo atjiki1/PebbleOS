@@ -787,6 +787,9 @@ static bool prv_handle_notif_attrs(ClientEvent *event) {
 // Subscriptions and the Notification Source
 
 static void prv_put_ancs_disconnected_event(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  ancs_notifications_forget_session();
+#endif
   if (s_session_active) {
     s_session_active = false;
     s_had_session = true;
