@@ -35,6 +35,17 @@ jobs:
       - name: Fetch tags
         run: git fetch --tags --force
 
+      # Report the official version, as releases do, so the app offers no update
+      - name: Version tag
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' HEAD 2>/dev/null ||
+                git ls-remote --tags https://github.com/coredevices/PebbleOS.git 'v*' |
+                  sed 's|.*refs/tags/||; s|\^{}||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          git config --system user.name ci
+          git config --system user.email ci@localhost
+          git tag -f -a "${tag}" -m "${tag}" HEAD
+          git describe --tags HEAD
+
       - name: Install Python dependencies
         run: |
           pip install -U pip
@@ -66,3 +77,38 @@ jobs:
         with:
           name: multilink-${{ steps.collect.outputs.name }}
           path: out/
+
+  # A pre-release holds the latest test build: release assets download without signing in.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: multilink-test
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          ls -l artifacts
+          notes="Test build of ${GITHUB_REF_NAME} at ${GITHUB_SHA::8}, not a release."
+          if gh release view "${RELEASE}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE}" artifacts/* --clobber -R "${GITHUB_REPOSITORY}"
+            gh release edit "${RELEASE}" -R "${GITHUB_REPOSITORY}" --notes "${notes}"
+            gh release view "${RELEASE}" -R "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name' |
+              while read -r asset; do
+                if [ ! -e "artifacts/${asset}" ]; then
+                  gh release delete-asset "${RELEASE}" "${asset}" -y -R "${GITHUB_REPOSITORY}"
+                fi
+              done
+          else
+            gh release create "${RELEASE}" artifacts/* -R "${GITHUB_REPOSITORY}" --prerelease \
+              --target "${GITHUB_SHA}" --title "Multi-link test build" --notes "${notes}"
+          fi
