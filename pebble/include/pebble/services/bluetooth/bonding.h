@@ -61,6 +61,9 @@ void bt_bonding_set_peer_name(const ble_addr_t *addr, const char *name);
  */
 bool bt_bonding_is_secondary(const ble_addr_t *addr);
 
+/** Whether a second device is bonded next to the phone. */
+bool bt_bonding_has_secondary(void);
+
 /** While on, a new bonding next to the phone's is the second device's. */
 void bt_bonding_set_secondary_pairing(bool enabled);
 
