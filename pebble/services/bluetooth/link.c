@@ -27,6 +27,16 @@ static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static bool s_is_gateway;
 static char s_peer_name[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! The second device's link, next to the phone's in s_conn_handle.
+static uint16_t s_secondary_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+//! Its notifications have been started.
+static bool s_is_secondary_up;
+
+static void prv_classify_links(void);
+static void prv_update_reconnect(void);
+#endif
+
 /* Only used by the Settings and recovery UIs, to refresh. */
 static void prv_put_connection_event(bool connected) {
   PebbleEvent event = {
@@ -103,6 +113,11 @@ static void prv_update_gateway(void) {
       !prv_is_bonded(&desc)) {
     return;
   }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (bt_bonding_is_secondary(&desc.peer_id_addr)) {
+    return;
+  }
+#endif
 
   s_is_gateway = true;
   bt_gateway_connected(s_conn_handle);
@@ -119,6 +134,16 @@ static void prv_handle_connect(const struct ble_gap_event *event) {
                desc.conn_itvl, desc.conn_latency, desc.supervision_timeout);
 
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // Which link is whose is known once it is encrypted
+  if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+    s_secondary_conn_handle = desc.conn_handle;
+    s_is_secondary_up = false;
+    pbl_mutex_unlock(&s_lock);
+    prv_put_connection_event(true);
+    return;
+  }
+#endif
   s_conn_handle = desc.conn_handle;
   s_is_gateway = false;
   s_peer_name[0] = '\0';
@@ -134,6 +159,22 @@ static void prv_handle_disconnect(const struct ble_gap_event *event) {
   bool was_gateway;
 
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (event->disconnect.conn.conn_handle == s_secondary_conn_handle) {
+    const bool was_up = s_is_secondary_up;
+    s_secondary_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_is_secondary_up = false;
+    pbl_mutex_unlock(&s_lock);
+    PBL_LOG_INFO("Second device disconnected: handle %u, reason 0x%02x",
+                 event->disconnect.conn.conn_handle, reason);
+    prv_put_connection_event(false);
+    if (was_up) {
+      bt_gateway_secondary_disconnected();
+    }
+    prv_update_reconnect();
+    return;
+  }
+#endif
   if (event->disconnect.conn.conn_handle != s_conn_handle) {
     pbl_mutex_unlock(&s_lock);
     return;
@@ -153,6 +194,9 @@ static void prv_handle_disconnect(const struct ble_gap_event *event) {
   if (was_gateway) {
     bt_gateway_disconnected();
   }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_update_reconnect();
+#endif
 }
 
 static void prv_handle_enc_change(const struct ble_gap_event *event) {
@@ -161,11 +205,15 @@ static void prv_handle_enc_change(const struct ble_gap_event *event) {
     return;
   }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_classify_links();
+#else
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   if (event->enc_change.conn_handle == s_conn_handle) {
     prv_update_gateway();
   }
   pbl_mutex_unlock(&s_lock);
+#endif
 }
 
 static void prv_handle_conn_update(const struct ble_gap_event *event) {
@@ -213,6 +261,10 @@ void bt_link_init(void) {
   s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
   s_is_gateway = false;
   s_peer_name[0] = '\0';
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  s_secondary_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+  s_is_secondary_up = false;
+#endif
   pbl_mutex_unlock(&s_lock);
 
   /* Listeners outlive the stack: a second registration is refused. */
@@ -227,6 +279,11 @@ void bt_link_deinit(void) {
   conn_handle = s_conn_handle;
   was_gateway = s_is_gateway;
   s_is_gateway = false;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  const uint16_t secondary = s_secondary_conn_handle;
+  const bool was_secondary_up = s_is_secondary_up;
+  s_is_secondary_up = false;
+#endif
   pbl_mutex_unlock(&s_lock);
 
   /* The disconnection may not be reported once the stack stops. */
@@ -234,6 +291,14 @@ void bt_link_deinit(void) {
   if (was_gateway) {
     bt_gateway_disconnected();
   }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (was_secondary_up) {
+    bt_gateway_secondary_disconnected();
+  }
+  if (secondary != BLE_HS_CONN_HANDLE_NONE) {
+    (void)ble_gap_terminate(secondary, BLE_ERR_REM_USER_CONN_TERM);
+  }
+#endif
 
   if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
     (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -257,6 +322,14 @@ bool bt_link_is_connected(void) {
 bool bt_link_is_connected_to(const ble_addr_t *identity) {
   struct ble_gap_conn_desc desc;
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const uint16_t secondary = s_secondary_conn_handle;
+  pbl_mutex_unlock(&s_lock);
+  if (ble_gap_conn_find(secondary, &desc) == 0 && ble_addr_cmp(&desc.peer_id_addr, identity) == 0) {
+    return true;
+  }
+#endif
   return ble_gap_conn_find(bt_link_get_conn_handle(), &desc) == 0 &&
          ble_addr_cmp(&desc.peer_id_addr, identity) == 0;
 }
@@ -310,9 +383,13 @@ void bt_link_copy_peer_name(char *name, size_t size) {
 }
 
 void bt_link_handle_bond_added(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_classify_links();
+#else
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   prv_update_gateway();
   pbl_mutex_unlock(&s_lock);
+#endif
 
   bt_link_read_peer_name();
 }
@@ -333,4 +410,113 @@ void bt_link_handle_bond_deleted(void) {
   if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
     (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
   }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // A forgotten second device goes too
+  uint16_t secondary = BLE_HS_CONN_HANDLE_NONE;
+  bool was_secondary_up = false;
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (s_secondary_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
+      ble_gap_conn_find(s_secondary_conn_handle, &desc) == 0 && desc.sec_state.encrypted &&
+      !prv_is_bonded(&desc)) {
+    secondary = s_secondary_conn_handle;
+    was_secondary_up = s_is_secondary_up;
+    s_is_secondary_up = false;
+  }
+  pbl_mutex_unlock(&s_lock);
+  if (was_secondary_up) {
+    bt_gateway_secondary_disconnected();
+  }
+  if (secondary != BLE_HS_CONN_HANDLE_NONE) {
+    (void)ble_gap_terminate(secondary, BLE_ERR_REM_USER_CONN_TERM);
+  }
+  prv_update_reconnect();
+#endif
 }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+static bool prv_is_secondary_link(uint16_t conn_handle) {
+  struct ble_gap_conn_desc desc;
+  return ble_gap_conn_find(conn_handle, &desc) == 0 && desc.sec_state.encrypted &&
+         bt_bonding_is_secondary(&desc.peer_id_addr);
+}
+
+//! Puts the second device's link in s_secondary_conn_handle and the phone's in s_conn_handle.
+static void prv_classify_links(void) {
+  uint16_t secondary_up = BLE_HS_CONN_HANDLE_NONE;
+  struct ble_gap_conn_desc desc;
+
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE && !s_is_gateway &&
+      prv_is_secondary_link(s_conn_handle)) {
+    // The second device connected first
+    const uint16_t other = s_secondary_conn_handle;
+    s_secondary_conn_handle = s_conn_handle;
+    s_is_secondary_up = false;
+    s_conn_handle = other;
+    s_peer_name[0] = '\0';
+  } else if (s_secondary_conn_handle != BLE_HS_CONN_HANDLE_NONE && !s_is_secondary_up &&
+             !s_is_gateway && ble_gap_conn_find(s_secondary_conn_handle, &desc) == 0 &&
+             desc.sec_state.encrypted && prv_is_bonded(&desc) &&
+             !bt_bonding_is_secondary(&desc.peer_id_addr)) {
+    // The phone came second, next to a link that is not the phone's
+    const uint16_t other = s_conn_handle;
+    s_conn_handle = s_secondary_conn_handle;
+    s_secondary_conn_handle = other;
+    s_peer_name[0] = '\0';
+  }
+
+  prv_update_gateway();
+
+  if (!s_is_secondary_up && s_secondary_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
+      prv_is_secondary_link(s_secondary_conn_handle)) {
+    s_is_secondary_up = true;
+    secondary_up = s_secondary_conn_handle;
+  }
+  pbl_mutex_unlock(&s_lock);
+
+  if (secondary_up != BLE_HS_CONN_HANDLE_NONE) {
+    PBL_LOG_INFO("Second device connected: handle %u", secondary_up);
+    bt_gateway_secondary_connected(secondary_up);
+  }
+  prv_update_reconnect();
+}
+
+struct unconnected_bonds {
+  uint16_t handles[2];
+  bool found;
+};
+
+static void prv_find_unconnected_bond_cb(const struct pbl_bt_bond_info *info, void *user_data) {
+  struct unconnected_bonds *bonds = user_data;
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(bonds->handles); i++) {
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(bonds->handles[i], &desc) == 0 &&
+        ble_addr_cmp(&desc.peer_id_addr, &info->addr) == 0) {
+      return;
+    }
+  }
+  bonds->found = true;
+}
+
+bool bt_link_has_unconnected_bond(void) {
+  struct unconnected_bonds bonds = {};
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  bonds.handles[0] = s_conn_handle;
+  bonds.handles[1] = s_secondary_conn_handle;
+  pbl_mutex_unlock(&s_lock);
+  pbl_bt_foreach_bond(prv_find_unconnected_bond_cb, &bonds);
+  return bonds.found;
+}
+
+bool bt_link_is_secondary_connected(void) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const bool up = s_is_secondary_up;
+  pbl_mutex_unlock(&s_lock);
+  return up;
+}
+
+static void prv_update_reconnect(void) {
+  bt_advertising_refresh_reconnectable();
+}
+#endif

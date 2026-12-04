@@ -118,6 +118,16 @@ void bt_gateway_disconnected(void) {
   launcher_task_add_callback(prv_disconnected_kernel_main_cb, nullptr);
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+void bt_gateway_secondary_connected(uint16_t conn_handle) {
+  PBL_LOG_DBG("Second device up: handle %u", conn_handle);
+}
+
+void bt_gateway_secondary_disconnected(void) {
+  PBL_LOG_DBG("Second device down");
+}
+#endif
+
 // -------------------------------------------------------------------------------------------------
 void bt_gateway_init(void) {
 #if defined(CONFIG_PP_TRANSPORT_GATT)
