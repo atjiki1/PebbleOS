@@ -53,3 +53,16 @@ bool bt_bonding_get_peer_name(const ble_addr_t *addr, char *name);
 void bt_bonding_set_peer_name(const ble_addr_t *addr, const char *name);
 
 /** @} */
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+/**
+ * Whether @p addr is the second device: bonded next to the phone, whose bonding is the one in
+ * the PRF store.
+ */
+bool bt_bonding_is_secondary(const ble_addr_t *addr);
+
+/** While on, a new bonding next to the phone's is the second device's. */
+void bt_bonding_set_secondary_pairing(bool enabled);
+
+bool bt_bonding_is_secondary_pairing(void);
+#endif
