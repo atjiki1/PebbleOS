@@ -70,6 +70,8 @@ struct pbl_bt_adv_config {
    * @param short_interval Whether it airs at the short interval.
    */
   void (*changed)(const struct pbl_bt_adv *adv, bool short_interval);
+  /** Links the controller takes; advertising goes on until they are all up. 0 means 1. */
+  uint8_t max_connections;
 };
 
 /**
