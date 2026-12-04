@@ -14,6 +14,9 @@
 #include <pebble/services/blob_db/ios_notif_pref_db.h>
 #include <pebble/services/blob_db/pin_db.h>
 #include <pebble/services/blob_db/reminder_db.h>
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include <pebble/services/notifications/ancs/ancs.h>
+#endif
 #include <pebble/services/notifications/ancs/ancs_filtering.h>
 #include <pebble/services/notifications/ancs/ancs_item.h>
 #include <pebble/services/notifications/ancs/ancs_notifications.h>
@@ -332,8 +335,13 @@ static void prv_session_remember_uid(uint32_t uid) {
   s_session_uid_next = (s_session_uid_next + 1) % SESSION_UID_COUNT;
 }
 
-void ancs_notifications_forget_session(void) {
-  memset(s_session_uid_used, 0, sizeof(s_session_uid_used));
+void ancs_notifications_forget_session(bool is_secondary) {
+  for (unsigned int i = 0; i < SESSION_UID_COUNT; i++) {
+    if (prv_session_uid_used(i) &&
+        (((s_session_uids[i] & ANCS_SECONDARY_UID_FLAG) != 0) == is_secondary)) {
+      s_session_uid_used[i / 32] &= ~(1UL << (i % 32));
+    }
+  }
 }
 #endif
 
