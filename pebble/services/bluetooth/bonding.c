@@ -93,10 +93,36 @@ static bool prv_get_phone(ble_addr_t *addr) {
   return true;
 }
 
+struct second_bond {
+  const ble_addr_t *phone;
+  ble_addr_t addr;
+  bool found;
+};
+
+static void prv_second_bond_cb(const struct pbl_bt_bond_info *info, void *user_data) {
+  struct second_bond *second = user_data;
+  if (!second->found && ble_addr_cmp(&info->addr, second->phone) != 0) {
+    second->addr = info->addr;
+    second->found = true;
+  }
+}
+
 bool bt_bonding_is_secondary(const ble_addr_t *addr) {
   ble_addr_t phone;
   return prv_get_phone(&phone) && ble_addr_cmp(addr, &phone) != 0 &&
          pbl_bt_bond_get(addr, nullptr) == 0;
+}
+
+bool bt_bonding_has_secondary(void) {
+  ble_addr_t phone;
+  if (!prv_get_phone(&phone)) {
+    return false;
+  }
+  struct second_bond second = {
+    .phone = &phone,
+  };
+  pbl_bt_foreach_bond(prv_second_bond_cb, &second);
+  return second.found;
 }
 
 void bt_bonding_set_secondary_pairing(bool enabled) {
@@ -112,20 +138,6 @@ bool nimble_store__prf_sync_skips(const ble_addr_t *addr, bool is_new) {
   ble_addr_t phone;
   (void)is_new;
   return prv_get_phone(&phone) && ble_addr_cmp(addr, &phone) != 0;
-}
-
-struct second_bond {
-  const ble_addr_t *phone;
-  ble_addr_t addr;
-  bool found;
-};
-
-static void prv_second_bond_cb(const struct pbl_bt_bond_info *info, void *user_data) {
-  struct second_bond *second = user_data;
-  if (!second->found && ble_addr_cmp(&info->addr, second->phone) != 0) {
-    second->addr = info->addr;
-    second->found = true;
-  }
 }
 
 //! Keeps the phone's bonding and one more.
