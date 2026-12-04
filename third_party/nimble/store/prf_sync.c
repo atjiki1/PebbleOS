@@ -33,16 +33,22 @@ static bool prv_sec_equal(const struct ble_store_value_sec *a,
          a->sc == b->sc;
 }
 
+__attribute__((weak)) bool nimble_store__prf_sync_skips(const ble_addr_t *addr, bool is_new) {
+  return false;
+}
+
 /* Note the peer of a value that was not there the last time, if any. */
 static void prv_note_written(const struct ble_store_value_sec *secs, int num,
                              struct ble_store_value_sec *seen, int *num_seen) {
   for (int i = 0; i < num; i++) {
     bool found = false;
+    bool known = false;
 
     for (int j = 0; j < *num_seen && !found; j++) {
       found = prv_sec_equal(&secs[i], &seen[j]);
+      known |= (ble_addr_cmp(&secs[i].peer_addr, &seen[j].peer_addr) == 0);
     }
-    if (!found) {
+    if (!found && !nimble_store__prf_sync_skips(&secs[i].peer_addr, !known)) {
       s_last_addr = secs[i].peer_addr;
     }
   }
