@@ -64,6 +64,9 @@ bool bt_bonding_is_secondary(const ble_addr_t *addr);
 /** Whether a second device is bonded next to the phone. */
 bool bt_bonding_has_secondary(void);
 
+/** The second device's identity address, if one is bonded. @p addr may be null. */
+bool bt_bonding_get_secondary(ble_addr_t *addr);
+
 /** While on, a new bonding next to the phone's is the second device's. */
 void bt_bonding_set_secondary_pairing(bool enabled);
 

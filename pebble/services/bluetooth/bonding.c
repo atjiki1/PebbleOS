@@ -113,7 +113,7 @@ bool bt_bonding_is_secondary(const ble_addr_t *addr) {
          pbl_bt_bond_get(addr, nullptr) == 0;
 }
 
-bool bt_bonding_has_secondary(void) {
+bool bt_bonding_get_secondary(ble_addr_t *addr) {
   ble_addr_t phone;
   if (!prv_get_phone(&phone)) {
     return false;
@@ -122,7 +122,14 @@ bool bt_bonding_has_secondary(void) {
     .phone = &phone,
   };
   pbl_bt_foreach_bond(prv_second_bond_cb, &second);
+  if (second.found && addr != nullptr) {
+    *addr = second.addr;
+  }
   return second.found;
+}
+
+bool bt_bonding_has_secondary(void) {
+  return bt_bonding_get_secondary(nullptr);
 }
 
 void bt_bonding_set_secondary_pairing(bool enabled) {
