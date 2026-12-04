@@ -36,6 +36,14 @@ config SERVICE_BLUETOOTH_VENDOR_NAME
     help
       Manufacturer name in the Device Information Service.
 
+config BT_MULTI_LINK_EXPERIMENT
+    bool "Multi-link experiment (personal build)"
+    depends on !RECOVERY_FW
+    help
+      Personal additions: a second iOS device next to the phone, notifications
+      grouped by sender, an Apps folder in the launcher and notifications kept
+      over a restart.
+
 config SERVICE_BLUETOOTH_ADV_RECONNECT
     bool "Advertise for the bonded phone to reconnect"
     help
