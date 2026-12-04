@@ -31,3 +31,14 @@ void ancs_handle_services_changed(void);
 
 //! Performs an action on a notification, an enum pbl_bt_ancs_action. Any task.
 void ancs_perform_action(uint32_t notification_uid, uint8_t action_id);
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! Set on the UIDs of the second device's notifications, apart from the phone's.
+#define ANCS_SECONDARY_UID_FLAG (0x80000000UL)
+
+//! Starts the second device's client on its link. KernelMain.
+void ancs_secondary_create(uint16_t conn_handle);
+
+//! Stops the second device's client. KernelMain.
+void ancs_secondary_destroy(void);
+#endif
