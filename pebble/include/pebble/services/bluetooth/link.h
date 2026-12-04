@@ -67,3 +67,11 @@ void bt_link_handle_bond_added(void);
 void bt_link_handle_bond_deleted(void);
 
 /** @} */
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+/** Whether a bonded peer is not connected, so the watch should advertise for it. */
+bool bt_link_has_unconnected_bond(void);
+
+/** Whether the second device is connected and its notifications started. */
+bool bt_link_is_secondary_connected(void);
+#endif

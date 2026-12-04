@@ -34,3 +34,11 @@ void bt_gateway_disconnected(void);
 void bt_gateway_rediscover(void);
 
 /** @} */
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+/** The second device's link is encrypted and bonded: start its clients. */
+void bt_gateway_secondary_connected(uint16_t conn_handle);
+
+/** The second device's link is gone. */
+void bt_gateway_secondary_disconnected(void);
+#endif
