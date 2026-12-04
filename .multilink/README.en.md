@@ -23,12 +23,15 @@ exactly like the official firmware.
 | Reconnecting | Phone only | Both reconnect automatically; the second device appears under iOS Settings → Bluetooth → "Other Devices" |
 
 **Adding a second device**
-1. On the watch, open Settings → Bluetooth and keep that menu open.
-2. On the iPad, open Settings → Bluetooth and tap the watch to pair.
-3. The watch vibrates once the device is connected. It reconnects automatically after that.
+1. On the watch, open Settings → Bluetooth and keep that menu open. While only the phone is
+   paired, the watch can be paired from another device.
+2. On the iPad, open Settings → Bluetooth and tap the watch under "Other Devices" to pair.
+3. The iPad shows as connected in the watch's Bluetooth menu, with its name. It reconnects
+   automatically after that.
 
 - Only one second device is supported. To replace it, forget the current one in the watch's
   Bluetooth menu, then pair the new one.
+- The watch's Bluetooth menu lists the phone first, then the second device.
 - The Pebble app runs on the phone (the first device) only. The second device only sends
   notifications.
 - If both devices post the same notification within 30 seconds, only the phone's copy is kept.
@@ -81,7 +84,7 @@ after an error, or starts again after the battery ran out.
 
 ## 4. Version shown on the watch
 
-- Settings → System → Information shows the official version (e.g. `v4.47.3`). This keeps the
+- Settings → System → Information shows the official version (e.g. `v4.48.0`). This keeps the
   Pebble app from offering an update.
 - The downloaded files have `-multilink` in their names. You can tell that this build is installed
   by the second-device hint in the watch's Bluetooth menu.
@@ -97,34 +100,48 @@ after an error, or starts again after the battery ran out.
 - Builds four boards (obelix pvt/dvt, getafix dvt/dvt2) with `CONFIG_BT_MULTI_LINK_EXPERIMENT=y`.
 - Publishes the files as the `<tag>-multilink` release, together with `pebbleos.pot`, the list
   of strings in that firmware.
+- Builds in the same container as the official firmware build of that tag.
 - Reports success or failure through Bark.
 - If the official code changes too much for the patches to apply, the build fails and the patches
-  have to be updated for the new version.
+  have to be updated for the new version. While they are being ported, the tag is listed in
+  `.multilink/HOLD` so the daily check does not fail and notify every day.
+
+Ports are tested on a branch first (`ml-v448` for v4.48.0) by
+`.github/workflows/build-multilink.yml`: each push builds the firmware, replaces the files of
+the [`multilink-test`](https://github.com/atjiki1/PebbleOS/releases/tag/multilink-test)
+pre-release and notifies through Bark. Once tested on the watch, the patches are regenerated,
+the tag is removed from `.multilink/HOLD` and the release is built.
 
 ## 6. Patches
 
 | Patch | Change |
 |---|---|
-| 0001 | Allow two BLE links and manage the second device's link (`CONFIG_BT_MULTI_LINK_EXPERIMENT`) |
-| 0002 | Store the second device's bonding separately from the phone's |
-| 0003 | Pair the second device from the Bluetooth menu and reconnect it when it drops |
-| 0004 | Add an ANCS (notification) client for the second device |
-| 0005 | Solicit ANCS in the reconnection advertising so iOS reconnects the second device by itself |
-| 0006 | Solicit ANCS while pairing too, so the watch shows under iOS "Other Devices" |
-| 0007 | Link the second device's bonding when it reconnects (for the device name) |
-| 0008 | Keep one copy of a notification posted by both devices; name the second device |
-| 0009 | Group iOS notifications by sender; how groups and single rows open |
-| 0010 | Show a sender's earlier messages in the popup (Popup by Sender) |
-| 0011 | Gather installed apps in an "Apps" folder after Settings, sorted by name |
-| 0012 | Keep notifications over a restart (cleared on firmware install); apply removals to this connection's notifications only |
+| 0001 | Kconfig option `CONFIG_BT_MULTI_LINK_EXPERIMENT` that gates all of the changes below |
+| 0002 | Gather installed apps in an "Apps" folder after Settings, sorted by name |
+| 0003 | Group iOS notifications by sender; how groups and single rows open |
+| 0004 | Show a sender's earlier messages in the popup (Popup by Sender) |
+| 0005 | Keep notifications over a restart (cleared on firmware install) |
+| 0006 | Apply removals from iOS to this connection's notifications only |
+| 0007 | Keep advertising while a link is free, so a second device can connect next to the phone |
+| 0008 | Let a bonding stay out of the PRF store (which keeps the phone's) |
+| 0009 | Keep a second device's bonding next to the phone's; two links, three bondings |
+| 0010 | Track the second device's link next to the phone's; reconnection adverts only while a bonded device is away |
+| 0011 | Solicit ANCS in the reconnection and pairing adverts, so iOS reconnects and lists the watch |
+| 0012 | Pair the second device from the Bluetooth menu; the watch asks for security on its link |
+| 0013 | A second ANCS (notification) client for the second device; its notification IDs carry a flag |
+| 0014 | Keep one copy of a notification posted by both devices; name the second device |
+| 0015 | Read the second device's name |
+| 0016 | List the phone above the second device in the Bluetooth menu |
+| 0017 | Keep the Bluetooth menu's pairing hint within the screen |
+| 0018 | Store the second device's name next to its bonding |
 
-The code lives in two branches:
-- `multi-link-experiment`: development history of 0001-0008
-- `ml-grouping`: 0001-0012 on top of the latest official tag
+The code lives in the `ml-v448` branch: these patches on top of v4.48.0, plus the test build
+workflow. The branches `multi-link-experiment` and `ml-grouping` hold the patches for v4.47
+and earlier, from before the Bluetooth stack was rewritten.
 
-To regenerate the patches:
+To regenerate the patches (leaving out the CI commits):
 
-    git format-patch <tag>..ml-grouping -o .multilink/patches
+    git format-patch v4.48.0..ml-v448 -o .multilink/patches  # then drop the "ci:" patches
 
 ## 7. Known limitations
 
@@ -134,6 +151,8 @@ To regenerate the patches:
 - A sleeping iPad can take a few minutes to reconnect. Opening Settings → Bluetooth on the iPad
   connects it right away.
 - Installing firmware clears all stored notifications.
+- v4.48.0 stores bondings differently: after updating from v4.47 or earlier, pair the second
+  device again (forget the watch on the iPad first).
 - Notifications received before the watch restarted stay on the watch even when removed on the
   iPhone or iPad.
 
