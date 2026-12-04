@@ -1,0 +1,68 @@
+# Test builds of the multi-link port (fork only).
+name: Build multi-link
+
+on:
+  push:
+    branches: [ml-v448, ml-v448-ci]
+  workflow_dispatch:
+
+concurrency:
+  group: build-multilink-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/coredevices/pebbleos-docker:v18
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [obelix@pvt, getafix@dvt2]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Mark Github workspace as safe
+        run: git config --system --add safe.directory "${GITHUB_WORKSPACE}"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Fetch tags
+        run: git fetch --tags --force
+
+      - name: Install Python dependencies
+        run: |
+          pip install -U pip
+          pip install -r requirements.txt
+
+      - name: Configure
+        run: >
+          pbl configure --board '${{ matrix.board }}' -DCONFIG_FIRMWARE_SLOT=0 -DCONFIG_RELEASE=y
+          -DCONFIG_BT_MULTI_LINK_EXPERIMENT=y
+
+      - name: Build
+        run: pbl build
+
+      - name: Bundle
+        run: pbl bundle
+
+      - name: Collect
+        id: collect
+        run: |
+          name=$(printf '%s' '${{ matrix.board }}' | tr @ _)
+          mkdir -p out
+          cp build/normal_${name}_*.pbz out/
+          cp build/pebbleos.elf "out/debug_${name}.elf"
+          cp build/log.dict.json "out/debug_${name}_loghash_dict.json"
+          echo "name=${name}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: multilink-${{ steps.collect.outputs.name }}
+          path: out/
