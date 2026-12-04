@@ -20,6 +20,7 @@
 
 #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
 #include <host/ble_hs.h>
+#include <pbl/fs/fs.h>
 #endif
 
 PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
@@ -206,11 +207,78 @@ int bt_bonding_get_root_keys(uint8_t keys[][PBL_BT_PRF_STORE_KEY_SIZE]) {
   return 0;
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+// The PRF store keeps the phone's name only: the second device's is in a file of its own.
+#define SECONDARY_NAME_FILENAME "/btname2"
+
+struct secondary_name {
+  ble_addr_t addr;
+  char name[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
+};
+
+static bool prv_read_secondary_name(struct secondary_name *stored) {
+  struct pbl_fs_file file;
+  bool ok = false;
+
+  if (pbl_fs_open(&file, SECONDARY_NAME_FILENAME, PBL_FS_O_READ) == 0) {
+    ok = pbl_fs_read(&file, stored, sizeof(*stored)) == (int)sizeof(*stored);
+    pbl_fs_close(&file);
+  }
+  if (ok) {
+    stored->name[sizeof(stored->name) - 1] = '\0';
+  }
+  return ok;
+}
+
+static bool prv_get_secondary_name(const ble_addr_t *addr, char *name) {
+  struct secondary_name stored;
+
+  if (!prv_read_secondary_name(&stored) || ble_addr_cmp(&stored.addr, addr) != 0 ||
+      stored.name[0] == '\0') {
+    return false;
+  }
+  memcpy(name, stored.name, sizeof(stored.name));
+  return true;
+}
+
+static void prv_set_secondary_name(const ble_addr_t *addr, const char *name) {
+  struct secondary_name stored;
+  struct pbl_fs_file file;
+
+  if (!bt_bonding_is_secondary(addr)) {
+    return;
+  }
+  if (prv_read_secondary_name(&stored) && ble_addr_cmp(&stored.addr, addr) == 0 &&
+      strncmp(stored.name, name, sizeof(stored.name)) == 0) {
+    return;
+  }
+
+  stored = (struct secondary_name){
+    .addr = *addr,
+  };
+  strncpy(stored.name, name, sizeof(stored.name) - 1);
+  if (pbl_fs_open(&file, SECONDARY_NAME_FILENAME,
+                  PBL_FS_O_WRITE | PBL_FS_O_CREATE | PBL_FS_O_REPLACE) == 0) {
+    if (pbl_fs_truncate(&file, sizeof(stored)) == 0) {
+      (void)pbl_fs_write(&file, &stored, sizeof(stored));
+    }
+    pbl_fs_close(&file);
+  }
+}
+#endif
+
 bool bt_bonding_get_peer_name(const ble_addr_t *addr, char *name) {
   struct pbl_bt_bond_keys stored;
 
-  return prv_get_prf_pairing(&stored, name) && ble_addr_cmp(&stored.peer.peer_addr, addr) == 0 &&
-         name[0] != '\0';
+  if (prv_get_prf_pairing(&stored, name) && ble_addr_cmp(&stored.peer.peer_addr, addr) == 0 &&
+      name[0] != '\0') {
+    return true;
+  }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  return prv_get_secondary_name(addr, name);
+#else
+  return false;
+#endif
 }
 
 void bt_bonding_set_peer_name(const ble_addr_t *addr, const char *name) {
@@ -218,8 +286,13 @@ void bt_bonding_set_peer_name(const ble_addr_t *addr, const char *name) {
   struct pbl_bt_bond_keys stored;
 
   if (!prv_get_prf_pairing(&stored, stored_name) ||
-      ble_addr_cmp(&stored.peer.peer_addr, addr) != 0 ||
-      strncmp(stored_name, name, sizeof(stored_name)) == 0) {
+      ble_addr_cmp(&stored.peer.peer_addr, addr) != 0) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+    prv_set_secondary_name(addr, name);
+#endif
+    return;
+  }
+  if (strncmp(stored_name, name, sizeof(stored_name)) == 0) {
     return;
   }
 
