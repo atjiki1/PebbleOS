@@ -141,6 +141,13 @@ static void prv_handle_connect(const struct ble_gap_event *event) {
     s_is_secondary_up = false;
     pbl_mutex_unlock(&s_lock);
     prv_put_connection_event(true);
+    // No app asks for security on the second device: a bonded one or one that may pair
+    if (bt_bonding_is_secondary_pairing() || prv_is_bonded(&desc)) {
+      const int rc = ble_gap_security_initiate(desc.conn_handle);
+      if (rc != 0 && rc != BLE_HS_EALREADY) {
+        PBL_LOG_WRN("Second device security request failed: %d", rc);
+      }
+    }
     return;
   }
 #endif
