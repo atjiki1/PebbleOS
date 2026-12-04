@@ -15,6 +15,7 @@
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/logging/logging.h>
+#include <pbl/util/math.h>
 #include <pbl/util/string.h>
 
 #include <applib/app.h>
@@ -300,9 +301,7 @@ static const char *prv_get_hint(SettingsBluetoothData *data) {
 #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
   // One phone and one second device can be paired.
   if (list_count(data->remote_list_head) == 1) {
-    return pbl_i18n_get(
-        "To add a second device, pair it from its Bluetooth settings while this menu is open.",
-        data);
+    return pbl_i18n_get("Pair a second device from its Bluetooth settings.", data);
   }
   if (data->remote_list_head) {
     return pbl_i18n_get("Forget a device to pair a new device.", data);
@@ -343,6 +342,10 @@ static int16_t prv_get_hint_height(SettingsBluetoothData *data, uint16_t row, GF
     *font = system_theme_get_font_for_default_size(TextStyleFont_MenuCellSubtitle);
     height = prv_get_hint_height_for_font(data, *font);
   }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // A row taller than the screen scrolls out of view
+  height = PBL_MIN(height, max_height);
+#endif
   return height;
 }
 
