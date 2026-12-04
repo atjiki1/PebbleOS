@@ -18,6 +18,10 @@
 #include <pebble/services/bluetooth/pairability.h>
 #include <syscfg/syscfg.h>
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include <host/ble_hs.h>
+#endif
+
 PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
 
 static bool prv_get_prf_pairing(struct pbl_bt_bond_keys *keys, char *name) {
@@ -28,6 +32,10 @@ static bool prv_get_prf_pairing(struct pbl_bt_bond_keys *keys, char *name) {
 
 struct others {
   const ble_addr_t *keep;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  //! Also kept, e.g. the phone's next to the second device's
+  const ble_addr_t *also_keep;
+#endif
   ble_addr_t addrs[MYNEWT_VAL(BLE_STORE_MAX_BONDS)];
   size_t count;
 };
@@ -35,6 +43,11 @@ struct others {
 static void prv_collect_others_cb(const struct pbl_bt_bond_info *info, void *user_data) {
   struct others *others = user_data;
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (others->also_keep && ble_addr_cmp(&info->addr, others->also_keep) == 0) {
+    return;
+  }
+#endif
   if (others->count < PBL_ARRAY_SIZE(others->addrs) &&
       ble_addr_cmp(&info->addr, others->keep) != 0) {
     others->addrs[others->count++] = info->addr;
@@ -67,13 +80,82 @@ static void prv_first_bond_cb(const struct pbl_bt_bond_info *info, void *user_da
   }
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+static bool s_secondary_pairing;
+
+//! The phone's bonding: the one in the PRF store, while the stack has it too.
+static bool prv_get_phone(ble_addr_t *addr) {
+  struct pbl_bt_bond_keys keys;
+  if (!prv_get_prf_pairing(&keys, nullptr) || pbl_bt_bond_get(&keys.peer.peer_addr, nullptr) != 0) {
+    return false;
+  }
+  *addr = keys.peer.peer_addr;
+  return true;
+}
+
+bool bt_bonding_is_secondary(const ble_addr_t *addr) {
+  ble_addr_t phone;
+  return prv_get_phone(&phone) && ble_addr_cmp(addr, &phone) != 0 &&
+         pbl_bt_bond_get(addr, nullptr) == 0;
+}
+
+void bt_bonding_set_secondary_pairing(bool enabled) {
+  s_secondary_pairing = enabled;
+}
+
+bool bt_bonding_is_secondary_pairing(void) {
+  return s_secondary_pairing;
+}
+
+// While the phone stays bonded, the PRF store keeps its keys: any other device is the second.
+bool nimble_store__prf_sync_skips(const ble_addr_t *addr, bool is_new) {
+  ble_addr_t phone;
+  (void)is_new;
+  return prv_get_phone(&phone) && ble_addr_cmp(addr, &phone) != 0;
+}
+
+struct second_bond {
+  const ble_addr_t *phone;
+  ble_addr_t addr;
+  bool found;
+};
+
+static void prv_second_bond_cb(const struct pbl_bt_bond_info *info, void *user_data) {
+  struct second_bond *second = user_data;
+  if (!second->found && ble_addr_cmp(&info->addr, second->phone) != 0) {
+    second->addr = info->addr;
+    second->found = true;
+  }
+}
+
+//! Keeps the phone's bonding and one more.
+static void prv_keep_phone_and_secondary(const ble_addr_t *phone, const ble_addr_t *secondary) {
+  struct others others = {
+    .keep = phone,
+    .also_keep = secondary,
+  };
+  pbl_bt_foreach_bond(prv_collect_others_cb, &others);
+  for (size_t i = 0U; i < others.count; i++) {
+    (void)pbl_bt_unpair(&others.addrs[i]);
+  }
+}
+#endif
+
 // The stack's store shares its bond with the PRF store: that is the one kept.
 void bt_bonding_init(void) {
   struct first_bond first = {};
   struct pbl_bt_bond_keys keys;
 
   if (prv_get_prf_pairing(&keys, nullptr) && pbl_bt_bond_get(&keys.peer.peer_addr, nullptr) == 0) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+    struct second_bond second = {
+      .phone = &keys.peer.peer_addr,
+    };
+    pbl_bt_foreach_bond(prv_second_bond_cb, &second);
+    prv_keep_phone_and_secondary(&keys.peer.peer_addr, second.found ? &second.addr : nullptr);
+#else
     prv_delete_others(&keys.peer.peer_addr);
+#endif
     return;
   }
 
@@ -126,7 +208,18 @@ void bt_bonding_set_peer_name(const ble_addr_t *addr, const char *name) {
 }
 
 static void prv_bond_added(const struct pbl_bt_bond_info *info) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  ble_addr_t phone;
+  if (prv_get_phone(&phone) && ble_addr_cmp(&phone, &info->addr) != 0) {
+    // A second device: it replaces the one before, the phone stays
+    PBL_LOG_INFO("Bonded with a second device");
+    prv_keep_phone_and_secondary(&phone, &info->addr);
+  } else {
+    prv_delete_others(&info->addr);
+  }
+#else
   prv_delete_others(&info->addr);
+#endif
 
   if (!bt_ctl_is_bluetooth_running()) {
     return;
