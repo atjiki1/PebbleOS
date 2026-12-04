@@ -86,6 +86,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      BARK_KEY: ${{ secrets.BARK_KEY }}
       RELEASE: multilink-test
     steps:
       - name: Download
@@ -112,3 +113,22 @@ jobs:
             gh release create "${RELEASE}" artifacts/* -R "${GITHUB_REPOSITORY}" --prerelease \
               --target "${GITHUB_SHA}" --title "Multi-link test build" --notes "${notes}"
           fi
+
+      - name: Notify (Bark)
+        if: env.BARK_KEY != ''
+        run: |
+          body=$(python3 -c 'import json,os; print(json.dumps({"device_key": os.environ["BARK_KEY"], "title": "Pebble 시험 펌웨어", "body": "새 시험 빌드 준비됨 (" + os.environ["GITHUB_SHA"][:8] + "). multilink-test에서 받아 사이드로드하세요.", "group": "pebble-multilink", "url": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/tag/" + os.environ["RELEASE"]}))')
+          curl -sS -X POST https://api.day.app/push -H 'Content-Type: application/json; charset=utf-8' -d "${body}" > /dev/null
+
+  notify-failure:
+    needs: [build, publish]
+    if: failure()
+    runs-on: ubuntu-24.04
+    env:
+      BARK_KEY: ${{ secrets.BARK_KEY }}
+    steps:
+      - name: Notify (Bark)
+        if: env.BARK_KEY != ''
+        run: |
+          body=$(python3 -c 'import json,os; print(json.dumps({"device_key": os.environ["BARK_KEY"], "title": "Pebble 시험 펌웨어 빌드 실패", "body": "시험 빌드가 실패했습니다. 확인이 필요합니다.", "group": "pebble-multilink", "url": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]}))')
+          curl -sS -X POST https://api.day.app/push -H 'Content-Type: application/json; charset=utf-8' -d "${body}" > /dev/null
