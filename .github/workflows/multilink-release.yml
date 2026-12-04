@@ -64,6 +64,13 @@ jobs:
              [ "${FORCE:-false}" != "true" ]; then
             build=false
           fi
+          # Tags the patches are being ported to: no daily build (and failure) until then
+          if [ -z "${INPUT_TAG:-}" ] && [ "${FORCE:-false}" != "true" ] &&
+             gh api "repos/${GITHUB_REPOSITORY}/contents/.multilink/HOLD" -q .content 2>/dev/null |
+               base64 -d | grep -qx "${tag}"; then
+            echo "::notice::${tag} is on hold in .multilink/HOLD"
+            build=false
+          fi
           echo "Official: ${tag}, release: ${release}, build: ${build}"
           {
             echo "tag=${tag}"
