@@ -43,6 +43,7 @@ jobs:
       tag: ${{ steps.find.outputs.tag }}
       release: ${{ steps.find.outputs.release }}
       build: ${{ steps.find.outputs.build }}
+      image: ${{ steps.find.outputs.image }}
     steps:
       - name: Find the official release
         id: find
@@ -71,8 +72,14 @@ jobs:
             echo "::notice::${tag} is on hold in .multilink/HOLD"
             build=false
           fi
-          echo "Official: ${tag}, release: ${release}, build: ${build}"
+          # The build container the official firmware build of this tag uses
+          image=$(gh api -H 'Accept: application/vnd.github.raw' \
+                    "repos/coredevices/PebbleOS/contents/.github/workflows/build-firmware.yml?ref=${tag}" \
+                    2>/dev/null | grep -oE 'ghcr\.io/coredevices/pebbleos-docker:v[0-9]+' | head -1 || true)
+          image="${image:-ghcr.io/coredevices/pebbleos-docker:v18}"
+          echo "Official: ${tag}, release: ${release}, build: ${build}, image: ${image}"
           {
+            echo "image=${image}"
             echo "tag=${tag}"
             echo "release=${release}"
             echo "build=${build}"
@@ -84,7 +91,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     container:
-      image: ghcr.io/coredevices/pebbleos-docker:v16
+      image: ${{ needs.check.outputs.image }}
 
     # The container's default shell is sh, which has no pipefail.
     defaults:

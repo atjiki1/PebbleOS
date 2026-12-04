@@ -1,0 +1,133 @@
+From 402ef6ca64be9371f617ddd4bc65ec6c519af8e2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 10:23:37 +0900
+Subject: [PATCH 06/18] notifications/ancs: apply removals to this connection's
+ notifications
+
+With the multi-link experiment the notifications outlive a restart,
+but iOS numbers its notifications again after a reconnection. A removal
+from the phone now only applies to notifications received over the
+current connection, so a kept notification is never dismissed because
+its number is reused.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../notifications/ancs/ancs_notifications.h   |  5 ++
+ pebble/services/notifications/ancs/ancs.c     |  3 ++
+ .../notifications/ancs/ancs_notifications.c   | 50 +++++++++++++++++++
+ 3 files changed, 58 insertions(+)
+
+diff --git a/pebble/include/pebble/services/notifications/ancs/ancs_notifications.h b/pebble/include/pebble/services/notifications/ancs/ancs_notifications.h
+index 896b1a91..48dc55c1 100644
+--- a/pebble/include/pebble/services/notifications/ancs/ancs_notifications.h
++++ b/pebble/include/pebble/services/notifications/ancs/ancs_notifications.h
+@@ -93,4 +93,9 @@ void ancs_notifications_handle_access_denied(void);
+  */
+ void ancs_notifications_handle_session_lost(void);
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++//! Forgets which notifications came over the current connection
++void ancs_notifications_forget_session(void);
++#endif
++
+ /** @} */
+diff --git a/pebble/services/notifications/ancs/ancs.c b/pebble/services/notifications/ancs/ancs.c
+index 2787e65c..1be26d55 100644
+--- a/pebble/services/notifications/ancs/ancs.c
++++ b/pebble/services/notifications/ancs/ancs.c
+@@ -787,6 +787,9 @@ static bool prv_handle_notif_attrs(ClientEvent *event) {
+ // Subscriptions and the Notification Source
+ 
+ static void prv_put_ancs_disconnected_event(void) {
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  ancs_notifications_forget_session();
++#endif
+   if (s_session_active) {
+     s_session_active = false;
+     s_had_session = true;
+diff --git a/pebble/services/notifications/ancs/ancs_notifications.c b/pebble/services/notifications/ancs/ancs_notifications.c
+index f8b98721..a49b7b94 100644
+--- a/pebble/services/notifications/ancs/ancs_notifications.c
++++ b/pebble/services/notifications/ancs/ancs_notifications.c
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2024 Google LLC */
+ /* SPDX-License-Identifier: Apache-2.0 */
+ 
++#include <string.h>
++
+ #include <pbl/bluetooth/ancs.h>
+ #include <pbl/i18n/i18n.h>
+ #include <pbl/kernel/assert.h>
+@@ -300,6 +302,41 @@ static bool prv_should_ignore_notification(uint32_t uid, time_t timestamp,
+   return false;
+ }
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++// iOS numbers notifications again after a reconnection, so a removal only matches notifications
++// received over the current connection. Kept notifications then never go by a reused number.
++#define SESSION_UID_COUNT 128
++static uint32_t s_session_uids[SESSION_UID_COUNT];
++static uint32_t s_session_uid_used[SESSION_UID_COUNT / 32];
++static uint8_t s_session_uid_next;
++
++static bool prv_session_uid_used(unsigned int index) {
++  return (s_session_uid_used[index / 32] & (1UL << (index % 32))) != 0;
++}
++
++static bool prv_session_has_uid(uint32_t uid) {
++  for (unsigned int i = 0; i < SESSION_UID_COUNT; i++) {
++    if (prv_session_uid_used(i) && (s_session_uids[i] == uid)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++static void prv_session_remember_uid(uint32_t uid) {
++  if (prv_session_has_uid(uid)) {
++    return;
++  }
++  s_session_uids[s_session_uid_next] = uid;
++  s_session_uid_used[s_session_uid_next / 32] |= (1UL << (s_session_uid_next % 32));
++  s_session_uid_next = (s_session_uid_next + 1) % SESSION_UID_COUNT;
++}
++
++void ancs_notifications_forget_session(void) {
++  memset(s_session_uid_used, 0, sizeof(s_session_uid_used));
++}
++#endif
++
+ void ancs_notifications_handle_message(const struct pbl_bt_ancs_notif *notif, bool is_recovered,
+                                        const struct pbl_bt_ancs_attr *const *notif_attributes,
+                                        const struct pbl_bt_ancs_attr *const *app_attributes) {
+@@ -373,6 +410,9 @@ void ancs_notifications_handle_message(const struct pbl_bt_ancs_notif *notif, bo
+   notification->header.ancs_notif = true;
+   notification->header.silent = ((notif->flags & PBL_BT_ANCS_FLAG_SILENT) != 0);
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  prv_session_remember_uid(uid);
++#endif
+   notification_storage_lock();
+   // filter out duplicate notifications
+   CommonTimelineItemHeader existing_header;
+@@ -416,6 +456,16 @@ void ancs_notifications_handle_session_lost(void) {
+ void ancs_notifications_handle_notification_removed(const struct pbl_bt_ancs_notif *notif) {
+   const uint32_t ancs_uid = notif->uid;
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  if (!prv_session_has_uid(ancs_uid)) {
++    PBL_LOG_DBG("Removal of a notification from an earlier connection: %" PRIu32, ancs_uid);
++    if (notif->category == PBL_BT_ANCS_CATEGORY_INCOMING_CALL) {
++      ancs_phone_call_handle_removed(ancs_uid);
++    }
++    return;
++  }
++#endif
++
+   Uuid *notification_id = pbl_malloc_check(sizeof(Uuid));
+ 
+   if (notification_storage_find_ancs_notification_id(ancs_uid, notification_id)) {
+-- 
+2.43.0
+

@@ -1,0 +1,441 @@
+From 2960dd9363460aa8fee45c59555dd4b328adde4c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 11:37:30 +0900
+Subject: [PATCH 10/18] bt/link: track the second device's link
+
+The phone's link stays the gateway; the second device's gets its own handle and
+hooks for its clients. Reconnection adverts air only while a bonded peer is away.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../pebble/services/bluetooth/advertising.h   |   5 +
+ .../pebble/services/bluetooth/gateway.h       |   8 +
+ .../include/pebble/services/bluetooth/link.h  |   8 +
+ pebble/services/bluetooth/advertising.c       |  43 +++-
+ pebble/services/bluetooth/gateway.c           |  10 +
+ pebble/services/bluetooth/link.c              | 186 ++++++++++++++++++
+ 6 files changed, 259 insertions(+), 1 deletion(-)
+
+diff --git a/pebble/include/pebble/services/bluetooth/advertising.h b/pebble/include/pebble/services/bluetooth/advertising.h
+index a18e6eb5..fa9d3b9a 100644
+--- a/pebble/include/pebble/services/bluetooth/advertising.h
++++ b/pebble/include/pebble/services/bluetooth/advertising.h
+@@ -46,3 +46,8 @@ void bt_advertising_set_discoverable(bool discoverable);
+ void bt_advertising_set_reconnectable(bool reconnectable);
+ 
+ /** @} */
++
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++/** Airs reconnection while a bonded peer is not connected, and only then. */
++void bt_advertising_refresh_reconnectable(void);
++#endif
+diff --git a/pebble/include/pebble/services/bluetooth/gateway.h b/pebble/include/pebble/services/bluetooth/gateway.h
+index a852c3e6..d96ea115 100644
+--- a/pebble/include/pebble/services/bluetooth/gateway.h
++++ b/pebble/include/pebble/services/bluetooth/gateway.h
+@@ -34,3 +34,11 @@ void bt_gateway_disconnected(void);
+ void bt_gateway_rediscover(void);
+ 
+ /** @} */
++
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++/** The second device's link is encrypted and bonded: start its clients. */
++void bt_gateway_secondary_connected(uint16_t conn_handle);
++
++/** The second device's link is gone. */
++void bt_gateway_secondary_disconnected(void);
++#endif
+diff --git a/pebble/include/pebble/services/bluetooth/link.h b/pebble/include/pebble/services/bluetooth/link.h
+index 91d314e7..2104c25a 100644
+--- a/pebble/include/pebble/services/bluetooth/link.h
++++ b/pebble/include/pebble/services/bluetooth/link.h
+@@ -67,3 +67,11 @@ void bt_link_handle_bond_added(void);
+ void bt_link_handle_bond_deleted(void);
+ 
+ /** @} */
++
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++/** Whether a bonded peer is not connected, so the watch should advertise for it. */
++bool bt_link_has_unconnected_bond(void);
++
++/** Whether the second device is connected and its notifications started. */
++bool bt_link_is_secondary_connected(void);
++#endif
+diff --git a/pebble/services/bluetooth/advertising.c b/pebble/services/bluetooth/advertising.c
+index 95b5126c..5800fcb5 100644
+--- a/pebble/services/bluetooth/advertising.c
++++ b/pebble/services/bluetooth/advertising.c
+@@ -19,7 +19,13 @@
+ #include <mfg/mfg_serials.h>
+ #include <pebble/services/bluetooth/advertising.h>
+ #include <pebble/services/bluetooth/local_id.h>
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++#include <pebble/services/bluetooth/link.h>
++#endif
+ #include <system/version.h>
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++#include <syscfg/syscfg.h>
++#endif
+ 
+ PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
+ 
+@@ -146,9 +152,23 @@ static const struct pbl_bt_adv_config s_config = {
+   .churn_window_secs = CHURN_WINDOW_S,
+   .gap_event = pbl_bt_gap_event_handler,
+   .changed = prv_changed,
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  .max_connections = MYNEWT_VAL(BLE_MAX_CONNECTIONS),
++#endif
+ };
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT) && defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
++//! Asked for by the bonding: some peer is bonded
++static bool s_reconnect_wanted;
++//! Aired: a bonded peer is also not connected
++static bool s_reconnect_on;
++#endif
++
+ void bt_advertising_init(void) {
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT) && defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
++  s_reconnect_wanted = false;
++  s_reconnect_on = false;
++#endif
+   pbl_bt_adv_start(&s_config);
+ }
+ 
+@@ -164,8 +184,29 @@ void bt_advertising_set_discoverable(bool discoverable) {
+   }
+ }
+ 
+-void bt_advertising_set_reconnectable(bool reconnectable) {
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++// With a link to spare, reconnection airs only while a bonded peer is away.
++void bt_advertising_refresh_reconnectable(void) {
+ #ifdef CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT
++  const bool on = s_reconnect_wanted && bt_link_has_unconnected_bond();
++  if (on == s_reconnect_on) {
++    return;
++  }
++  s_reconnect_on = on;
++  if (on) {
++    pbl_bt_adv_enable(&s_reconnect, RECONNECT_SHORT_S);
++  } else {
++    pbl_bt_adv_disable(&s_reconnect);
++  }
++#endif
++}
++#endif
++
++void bt_advertising_set_reconnectable(bool reconnectable) {
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT) && defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
++  s_reconnect_wanted = reconnectable;
++  bt_advertising_refresh_reconnectable();
++#elif defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
+   if (reconnectable) {
+     pbl_bt_adv_enable(&s_reconnect, RECONNECT_SHORT_S);
+   } else {
+diff --git a/pebble/services/bluetooth/gateway.c b/pebble/services/bluetooth/gateway.c
+index 3d27bc97..08d21c39 100644
+--- a/pebble/services/bluetooth/gateway.c
++++ b/pebble/services/bluetooth/gateway.c
+@@ -118,6 +118,16 @@ void bt_gateway_disconnected(void) {
+   launcher_task_add_callback(prv_disconnected_kernel_main_cb, nullptr);
+ }
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++void bt_gateway_secondary_connected(uint16_t conn_handle) {
++  PBL_LOG_DBG("Second device up: handle %u", conn_handle);
++}
++
++void bt_gateway_secondary_disconnected(void) {
++  PBL_LOG_DBG("Second device down");
++}
++#endif
++
+ // -------------------------------------------------------------------------------------------------
+ void bt_gateway_init(void) {
+ #if defined(CONFIG_PP_TRANSPORT_GATT)
+diff --git a/pebble/services/bluetooth/link.c b/pebble/services/bluetooth/link.c
+index 9ae9163c..aef79699 100644
+--- a/pebble/services/bluetooth/link.c
++++ b/pebble/services/bluetooth/link.c
+@@ -27,6 +27,16 @@ static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+ static bool s_is_gateway;
+ static char s_peer_name[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++//! The second device's link, next to the phone's in s_conn_handle.
++static uint16_t s_secondary_conn_handle = BLE_HS_CONN_HANDLE_NONE;
++//! Its notifications have been started.
++static bool s_is_secondary_up;
++
++static void prv_classify_links(void);
++static void prv_update_reconnect(void);
++#endif
++
+ /* Only used by the Settings and recovery UIs, to refresh. */
+ static void prv_put_connection_event(bool connected) {
+   PebbleEvent event = {
+@@ -103,6 +113,11 @@ static void prv_update_gateway(void) {
+       !prv_is_bonded(&desc)) {
+     return;
+   }
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  if (bt_bonding_is_secondary(&desc.peer_id_addr)) {
++    return;
++  }
++#endif
+ 
+   s_is_gateway = true;
+   bt_gateway_connected(s_conn_handle);
+@@ -119,6 +134,16 @@ static void prv_handle_connect(const struct ble_gap_event *event) {
+                desc.conn_itvl, desc.conn_latency, desc.supervision_timeout);
+ 
+   pbl_mutex_lock(&s_lock, PBL_FOREVER);
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // Which link is whose is known once it is encrypted
++  if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
++    s_secondary_conn_handle = desc.conn_handle;
++    s_is_secondary_up = false;
++    pbl_mutex_unlock(&s_lock);
++    prv_put_connection_event(true);
++    return;
++  }
++#endif
+   s_conn_handle = desc.conn_handle;
+   s_is_gateway = false;
+   s_peer_name[0] = '\0';
+@@ -134,6 +159,22 @@ static void prv_handle_disconnect(const struct ble_gap_event *event) {
+   bool was_gateway;
+ 
+   pbl_mutex_lock(&s_lock, PBL_FOREVER);
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  if (event->disconnect.conn.conn_handle == s_secondary_conn_handle) {
++    const bool was_up = s_is_secondary_up;
++    s_secondary_conn_handle = BLE_HS_CONN_HANDLE_NONE;
++    s_is_secondary_up = false;
++    pbl_mutex_unlock(&s_lock);
++    PBL_LOG_INFO("Second device disconnected: handle %u, reason 0x%02x",
++                 event->disconnect.conn.conn_handle, reason);
++    prv_put_connection_event(false);
++    if (was_up) {
++      bt_gateway_secondary_disconnected();
++    }
++    prv_update_reconnect();
++    return;
++  }
++#endif
+   if (event->disconnect.conn.conn_handle != s_conn_handle) {
+     pbl_mutex_unlock(&s_lock);
+     return;
+@@ -153,6 +194,9 @@ static void prv_handle_disconnect(const struct ble_gap_event *event) {
+   if (was_gateway) {
+     bt_gateway_disconnected();
+   }
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  prv_update_reconnect();
++#endif
+ }
+ 
+ static void prv_handle_enc_change(const struct ble_gap_event *event) {
+@@ -161,11 +205,15 @@ static void prv_handle_enc_change(const struct ble_gap_event *event) {
+     return;
+   }
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  prv_classify_links();
++#else
+   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+   if (event->enc_change.conn_handle == s_conn_handle) {
+     prv_update_gateway();
+   }
+   pbl_mutex_unlock(&s_lock);
++#endif
+ }
+ 
+ static void prv_handle_conn_update(const struct ble_gap_event *event) {
+@@ -213,6 +261,10 @@ void bt_link_init(void) {
+   s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+   s_is_gateway = false;
+   s_peer_name[0] = '\0';
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  s_secondary_conn_handle = BLE_HS_CONN_HANDLE_NONE;
++  s_is_secondary_up = false;
++#endif
+   pbl_mutex_unlock(&s_lock);
+ 
+   /* Listeners outlive the stack: a second registration is refused. */
+@@ -227,6 +279,11 @@ void bt_link_deinit(void) {
+   conn_handle = s_conn_handle;
+   was_gateway = s_is_gateway;
+   s_is_gateway = false;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  const uint16_t secondary = s_secondary_conn_handle;
++  const bool was_secondary_up = s_is_secondary_up;
++  s_is_secondary_up = false;
++#endif
+   pbl_mutex_unlock(&s_lock);
+ 
+   /* The disconnection may not be reported once the stack stops. */
+@@ -234,6 +291,14 @@ void bt_link_deinit(void) {
+   if (was_gateway) {
+     bt_gateway_disconnected();
+   }
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  if (was_secondary_up) {
++    bt_gateway_secondary_disconnected();
++  }
++  if (secondary != BLE_HS_CONN_HANDLE_NONE) {
++    (void)ble_gap_terminate(secondary, BLE_ERR_REM_USER_CONN_TERM);
++  }
++#endif
+ 
+   if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+     (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+@@ -257,6 +322,14 @@ bool bt_link_is_connected(void) {
+ bool bt_link_is_connected_to(const ble_addr_t *identity) {
+   struct ble_gap_conn_desc desc;
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  pbl_mutex_lock(&s_lock, PBL_FOREVER);
++  const uint16_t secondary = s_secondary_conn_handle;
++  pbl_mutex_unlock(&s_lock);
++  if (ble_gap_conn_find(secondary, &desc) == 0 && ble_addr_cmp(&desc.peer_id_addr, identity) == 0) {
++    return true;
++  }
++#endif
+   return ble_gap_conn_find(bt_link_get_conn_handle(), &desc) == 0 &&
+          ble_addr_cmp(&desc.peer_id_addr, identity) == 0;
+ }
+@@ -310,9 +383,13 @@ void bt_link_copy_peer_name(char *name, size_t size) {
+ }
+ 
+ void bt_link_handle_bond_added(void) {
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  prv_classify_links();
++#else
+   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+   prv_update_gateway();
+   pbl_mutex_unlock(&s_lock);
++#endif
+ 
+   bt_link_read_peer_name();
+ }
+@@ -333,4 +410,113 @@ void bt_link_handle_bond_deleted(void) {
+   if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+     (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+   }
++
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // A forgotten second device goes too
++  uint16_t secondary = BLE_HS_CONN_HANDLE_NONE;
++  bool was_secondary_up = false;
++  pbl_mutex_lock(&s_lock, PBL_FOREVER);
++  if (s_secondary_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
++      ble_gap_conn_find(s_secondary_conn_handle, &desc) == 0 && desc.sec_state.encrypted &&
++      !prv_is_bonded(&desc)) {
++    secondary = s_secondary_conn_handle;
++    was_secondary_up = s_is_secondary_up;
++    s_is_secondary_up = false;
++  }
++  pbl_mutex_unlock(&s_lock);
++  if (was_secondary_up) {
++    bt_gateway_secondary_disconnected();
++  }
++  if (secondary != BLE_HS_CONN_HANDLE_NONE) {
++    (void)ble_gap_terminate(secondary, BLE_ERR_REM_USER_CONN_TERM);
++  }
++  prv_update_reconnect();
++#endif
++}
++
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++static bool prv_is_secondary_link(uint16_t conn_handle) {
++  struct ble_gap_conn_desc desc;
++  return ble_gap_conn_find(conn_handle, &desc) == 0 && desc.sec_state.encrypted &&
++         bt_bonding_is_secondary(&desc.peer_id_addr);
++}
++
++//! Puts the second device's link in s_secondary_conn_handle and the phone's in s_conn_handle.
++static void prv_classify_links(void) {
++  uint16_t secondary_up = BLE_HS_CONN_HANDLE_NONE;
++  struct ble_gap_conn_desc desc;
++
++  pbl_mutex_lock(&s_lock, PBL_FOREVER);
++  if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE && !s_is_gateway &&
++      prv_is_secondary_link(s_conn_handle)) {
++    // The second device connected first
++    const uint16_t other = s_secondary_conn_handle;
++    s_secondary_conn_handle = s_conn_handle;
++    s_is_secondary_up = false;
++    s_conn_handle = other;
++    s_peer_name[0] = '\0';
++  } else if (s_secondary_conn_handle != BLE_HS_CONN_HANDLE_NONE && !s_is_secondary_up &&
++             !s_is_gateway && ble_gap_conn_find(s_secondary_conn_handle, &desc) == 0 &&
++             desc.sec_state.encrypted && prv_is_bonded(&desc) &&
++             !bt_bonding_is_secondary(&desc.peer_id_addr)) {
++    // The phone came second, next to a link that is not the phone's
++    const uint16_t other = s_conn_handle;
++    s_conn_handle = s_secondary_conn_handle;
++    s_secondary_conn_handle = other;
++    s_peer_name[0] = '\0';
++  }
++
++  prv_update_gateway();
++
++  if (!s_is_secondary_up && s_secondary_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
++      prv_is_secondary_link(s_secondary_conn_handle)) {
++    s_is_secondary_up = true;
++    secondary_up = s_secondary_conn_handle;
++  }
++  pbl_mutex_unlock(&s_lock);
++
++  if (secondary_up != BLE_HS_CONN_HANDLE_NONE) {
++    PBL_LOG_INFO("Second device connected: handle %u", secondary_up);
++    bt_gateway_secondary_connected(secondary_up);
++  }
++  prv_update_reconnect();
++}
++
++struct unconnected_bonds {
++  uint16_t handles[2];
++  bool found;
++};
++
++static void prv_find_unconnected_bond_cb(const struct pbl_bt_bond_info *info, void *user_data) {
++  struct unconnected_bonds *bonds = user_data;
++  for (size_t i = 0; i < PBL_ARRAY_SIZE(bonds->handles); i++) {
++    struct ble_gap_conn_desc desc;
++    if (ble_gap_conn_find(bonds->handles[i], &desc) == 0 &&
++        ble_addr_cmp(&desc.peer_id_addr, &info->addr) == 0) {
++      return;
++    }
++  }
++  bonds->found = true;
++}
++
++bool bt_link_has_unconnected_bond(void) {
++  struct unconnected_bonds bonds = {};
++  pbl_mutex_lock(&s_lock, PBL_FOREVER);
++  bonds.handles[0] = s_conn_handle;
++  bonds.handles[1] = s_secondary_conn_handle;
++  pbl_mutex_unlock(&s_lock);
++  pbl_bt_foreach_bond(prv_find_unconnected_bond_cb, &bonds);
++  return bonds.found;
++}
++
++bool bt_link_is_secondary_connected(void) {
++  pbl_mutex_lock(&s_lock, PBL_FOREVER);
++  const bool up = s_is_secondary_up;
++  pbl_mutex_unlock(&s_lock);
++  return up;
++}
++
++static void prv_update_reconnect(void) {
++  bt_advertising_refresh_reconnectable();
+ }
++#endif
+-- 
+2.43.0
+

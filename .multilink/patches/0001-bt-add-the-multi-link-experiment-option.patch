@@ -1,0 +1,36 @@
+From 466bf1c89f5a7ed1d47ce05ce4b826c31ab2739d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 10:21:24 +0900
+Subject: [PATCH 01/18] bt: add the multi-link experiment option
+
+Off by default. The personal multi-link build turns it on; the changes
+that follow are under it.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/services/bluetooth/Kconfig | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/pebble/services/bluetooth/Kconfig b/pebble/services/bluetooth/Kconfig
+index 6da04777..550999c0 100644
+--- a/pebble/services/bluetooth/Kconfig
++++ b/pebble/services/bluetooth/Kconfig
+@@ -36,6 +36,14 @@ config SERVICE_BLUETOOTH_VENDOR_NAME
+     help
+       Manufacturer name in the Device Information Service.
+ 
++config BT_MULTI_LINK_EXPERIMENT
++    bool "Multi-link experiment (personal build)"
++    depends on !RECOVERY_FW
++    help
++      Personal additions: a second iOS device next to the phone, notifications
++      grouped by sender, an Apps folder in the launcher and notifications kept
++      over a restart.
++
+ config SERVICE_BLUETOOTH_ADV_RECONNECT
+     bool "Advertise for the bonded phone to reconnect"
+     help
+-- 
+2.43.0
+

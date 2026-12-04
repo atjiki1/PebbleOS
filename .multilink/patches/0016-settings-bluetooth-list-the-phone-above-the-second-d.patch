@@ -1,0 +1,60 @@
+From 6d7aed890405f1854c1d253455fe80521f012efb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 14:52:33 +0900
+Subject: [PATCH 16/18] settings/bluetooth: list the phone above the second
+ device
+
+Paired devices were sorted by name, so an iPad could come before the phone.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/apps/system/settings/bluetooth.c | 9 +++++++++
+ pebble/apps/system/settings/bluetooth.h | 4 ++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/pebble/apps/system/settings/bluetooth.c b/pebble/apps/system/settings/bluetooth.c
+index 63999259..eaab7f46 100644
+--- a/pebble/apps/system/settings/bluetooth.c
++++ b/pebble/apps/system/settings/bluetooth.c
+@@ -102,6 +102,12 @@ bool is_remote_connected(StoredRemote *remote) {
+ static int remote_comparator(void *remote_data, void *other_data) {
+   StoredRemote *remote = remote_data;
+   StoredRemote *other = other_data;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // The phone first, then the second device
++  if (remote->is_secondary != other->is_secondary) {
++    return remote->is_secondary ? 1 : -1;
++  }
++#endif
+   if (is_remote_connected(remote) != is_remote_connected(other)) {
+     return is_remote_connected(remote) ? -1 : 1;
+   } else {
+@@ -139,6 +145,9 @@ static void prv_add_ble_remote(const struct pbl_bt_bond_info *info, void *contex
+                                      bt_bonding_get_peer_name(&info->addr, name) ? name : nullptr);
+ 
+   remote->ble.connected = bt_link_is_connected_to(&info->addr);
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  remote->is_secondary = bt_bonding_is_secondary(&info->addr);
++#endif
+ 
+   add_remote(data, remote);
+ }
+diff --git a/pebble/apps/system/settings/bluetooth.h b/pebble/apps/system/settings/bluetooth.h
+index 0d84c92c..b8bffdda 100644
+--- a/pebble/apps/system/settings/bluetooth.h
++++ b/pebble/apps/system/settings/bluetooth.h
+@@ -20,6 +20,10 @@ typedef struct StoredRemote {
+   ListNode list_node;
+   char name[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
+   StoredRemoteBLE ble;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  //! Bonded next to the phone
++  bool is_secondary;
++#endif
+ } StoredRemote;
+ 
+ struct SettingsBluetoothData;
+-- 
+2.43.0
+

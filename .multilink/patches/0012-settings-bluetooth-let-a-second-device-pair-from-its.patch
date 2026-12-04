@@ -1,0 +1,118 @@
+From 1e174ae06b2393dd40aac5309f66619deb659541 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 12:20:13 +0900
+Subject: [PATCH 12/18] settings/bluetooth: let a second device pair from its
+ settings
+
+While the Bluetooth menu is open with only the phone paired, the watch is pairable
+and advertises for a second device, which pairs from its own Bluetooth settings. The
+watch asks for security on that link, since no app on the device does. The hints say
+how to add or replace the second device.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/apps/system/settings/bluetooth.c | 37 +++++++++++++++++++++++++
+ pebble/services/bluetooth/link.c        |  7 +++++
+ 2 files changed, 44 insertions(+)
+
+diff --git a/pebble/apps/system/settings/bluetooth.c b/pebble/apps/system/settings/bluetooth.c
+index 39e61c35..63999259 100644
+--- a/pebble/apps/system/settings/bluetooth.c
++++ b/pebble/apps/system/settings/bluetooth.c
+@@ -30,6 +30,9 @@
+ #include <pebble/services/bluetooth/bonding.h>
+ #include <pebble/services/bluetooth/link.h>
+ #include <pebble/services/bluetooth/local_id.h>
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++#include <pebble/services/bluetooth/pairability.h>
++#endif
+ #include <resource/resource_ids.auto.h>
+ #include <shell/normal/app_idle_timeout.h>
+ #include <shell/system_theme.h>
+@@ -68,6 +71,10 @@ typedef struct SettingsBluetoothData {
+   GBitmap icon_heap_bitmap[NumIcons];
+ 
+   ListNode *remote_list_head;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  //! A second device may pair while the menu is open
++  bool did_enable_secondary_pairing;
++#endif
+ 
+   char header_buffer[HEADER_BUFFER_SIZE];
+   ToggleState toggle_state;
+@@ -281,9 +288,21 @@ static int16_t prv_get_row_base_height(SettingsBluetoothData *data, uint16_t row
+ }
+ 
+ static const char *prv_get_hint(SettingsBluetoothData *data) {
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // One phone and one second device can be paired.
++  if (list_count(data->remote_list_head) == 1) {
++    return pbl_i18n_get(
++        "To add a second device, pair it from its Bluetooth settings while this menu is open.",
++        data);
++  }
++  if (data->remote_list_head) {
++    return pbl_i18n_get("Forget a device to pair a new device.", data);
++  }
++#else
+   if (data->remote_list_head) {
+     return pbl_i18n_get("Forget this device to pair a new device.", data);
+   }
++#endif
+   if (bt_ctl_is_airplane_mode_on()) {
+     return pbl_i18n_get("Disable Airplane Mode to connect.", data);
+   }
+@@ -452,6 +471,16 @@ static void prv_expand_cb(SettingsCallbacks *context) {
+ 
+   // Reload & redraw after pairing popup
+   app_focus_service_subscribe_handlers((AppFocusHandlers){.did_focus = prv_focus_handler});
++
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // With the phone paired and no second device yet, one may pair from its own settings
++  if (!data->did_enable_secondary_pairing && !bt_ctl_is_airplane_mode_on() &&
++      pbl_bt_bond_count() == 1) {
++    bt_bonding_set_secondary_pairing(true);
++    bt_pairability_use();
++    data->did_enable_secondary_pairing = true;
++  }
++#endif
+ }
+ 
+ // Turns off services that are part of the bluetooth settings menu such as enabling
+@@ -465,6 +494,14 @@ static void prv_hide_cb(SettingsCallbacks *context) {
+   event_service_client_unsubscribe(&data->bt_pairing_event_info);
+   event_service_client_unsubscribe(&data->ble_device_name_updated_event_info);
+   app_focus_service_unsubscribe();
++
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  if (data->did_enable_secondary_pairing) {
++    bt_bonding_set_secondary_pairing(false);
++    bt_pairability_release();
++    data->did_enable_secondary_pairing = false;
++  }
++#endif
+ }
+ 
+ static void prv_deinit_cb(SettingsCallbacks *context) {
+diff --git a/pebble/services/bluetooth/link.c b/pebble/services/bluetooth/link.c
+index aef79699..ffffffcd 100644
+--- a/pebble/services/bluetooth/link.c
++++ b/pebble/services/bluetooth/link.c
+@@ -141,6 +141,13 @@ static void prv_handle_connect(const struct ble_gap_event *event) {
+     s_is_secondary_up = false;
+     pbl_mutex_unlock(&s_lock);
+     prv_put_connection_event(true);
++    // No app asks for security on the second device: a bonded one or one that may pair
++    if (bt_bonding_is_secondary_pairing() || prv_is_bonded(&desc)) {
++      const int rc = ble_gap_security_initiate(desc.conn_handle);
++      if (rc != 0 && rc != BLE_HS_EALREADY) {
++        PBL_LOG_WRN("Second device security request failed: %d", rc);
++      }
++    }
+     return;
+   }
+ #endif
+-- 
+2.43.0
+

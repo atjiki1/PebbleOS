@@ -1,7 +1,7 @@
-From bd59c4b900c14701e46a419cd8b973a8a4b26a5b Mon Sep 17 00:00:00 2001
+From c9fed6b4dab84bba2c62cdf3655f7de0577cc6fe Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 20:17:55 +0900
-Subject: [PATCH 11/12] launcher: gather installed apps in an Apps folder
+Subject: [PATCH 02/18] launcher: gather installed apps in an Apps folder
 
 With the multi-link experiment, the launcher lists the built-in apps
 and an Apps row right after Settings; the row opens a list of the

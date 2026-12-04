@@ -1,7 +1,7 @@
-From 17923e08341effa76956910e33d48f59b27983c0 Mon Sep 17 00:00:00 2001
+From eeb5d8bb8704a1966589884f9bbcd50bc60c73a4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 11:53:50 +0900
-Subject: [PATCH 10/12] notifications: show a sender's earlier messages in the
+Subject: [PATCH 04/18] notifications: show a sender's earlier messages in the
  popup
 
 With the multi-link experiment, a new setting Popup by Sender (Never,
@@ -15,26 +15,127 @@ still the first to go when storage is full.
 Assisted-by: LLM
 Signed-off-by: Claude <noreply@anthropic.com>
 ---
- .../alerts_preferences_private.h              |  15 +
  pebble/apps/system/notifications_history.c    |   5 +
  pebble/apps/system/notifications_history.h    |   4 +
  pebble/apps/system/settings/notifications.c   |  40 +++
+ .../alerts_preferences_private.h              |  15 +
  .../notifications/notification_sender_popup.c | 273 ++++++++++++++++++
  .../notifications/notification_sender_popup.h |  44 +++
  .../notifications/notification_window.c       |  88 ++++++
  .../notifications/alerts_preferences.c        |  17 ++
  .../system_apps/notifications/CMakeLists.txt  |   6 +
  .../test_notification_sender_popup.c          |  56 ++++
- third_party/nonfree/pebbleos-nonfree          |   2 +-
- 11 files changed, 549 insertions(+), 1 deletion(-)
+ 10 files changed, 548 insertions(+)
  create mode 100644 pebble/popups/notifications/notification_sender_popup.c
  create mode 100644 pebble/popups/notifications/notification_sender_popup.h
  create mode 100644 tests/pebble/apps/system_apps/notifications/test_notification_sender_popup.c
 
-diff --git a/include/pbl/services/notifications/alerts_preferences_private.h b/include/pbl/services/notifications/alerts_preferences_private.h
-index fafd855b..8d4214d6 100644
---- a/include/pbl/services/notifications/alerts_preferences_private.h
-+++ b/include/pbl/services/notifications/alerts_preferences_private.h
+diff --git a/pebble/apps/system/notifications_history.c b/pebble/apps/system/notifications_history.c
+index 5ea7a5f1..c9ed77e9 100644
+--- a/pebble/apps/system/notifications_history.c
++++ b/pebble/apps/system/notifications_history.c
+@@ -96,6 +96,11 @@ static const char *prv_group_sender_for_item(const TimelineItem *item, char *buf
+   return start;
+ }
+ 
++const char *notifications_history_group_key(const TimelineItem *item, char *buffer,
++                                            size_t buffer_size) {
++  return prv_group_sender_for_item(item, buffer, buffer_size);
++}
++
+ const char *notifications_history_group_label(const char *sender) {
+   const char *separator = strchr(sender, NOTIFICATIONS_HISTORY_GROUP_KEY_SEPARATOR);
+   return separator ? separator + 1 : sender;
+diff --git a/pebble/apps/system/notifications_history.h b/pebble/apps/system/notifications_history.h
+index 4725292b..b6eb4a0c 100644
+--- a/pebble/apps/system/notifications_history.h
++++ b/pebble/apps/system/notifications_history.h
+@@ -66,5 +66,9 @@ bool notifications_history_has_collapsed_groups(const NotificationHistory *histo
+ bool notifications_history_row_is_collapsed_group(const NotificationHistoryRow *row);
+ const Uuid *notifications_history_row_get_latest_id(const NotificationHistoryRow *row);
+ 
++//! Writes the sender key of @p item; returns it (inside @p buffer) or NULL if it is not grouped
++const char *notifications_history_group_key(const TimelineItem *item, char *buffer,
++                                            size_t buffer_size);
++
+ //! The sender to show for a group's sender key
+ const char *notifications_history_group_label(const char *sender);
+diff --git a/pebble/apps/system/settings/notifications.c b/pebble/apps/system/settings/notifications.c
+index b33f2b4c..b0929064 100644
+--- a/pebble/apps/system/settings/notifications.c
++++ b/pebble/apps/system/settings/notifications.c
+@@ -39,6 +39,9 @@ enum NotificationsItem {
+   NotificationsItemVibeDelay,
+   NotificationsItemBacklight,
+   NotificationsItemGroupBySender,
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  NotificationsItemPopupBySender,
++#endif
+   NotificationsItemStatusBarStyle,
+   NotificationsItem_Count,
+ };
+@@ -332,6 +335,29 @@ static void prv_notification_grouping_range_menu_push(SettingsNotificationsData
+                             true /* icons_enabled */, s_notification_grouping_range_labels, data);
+ }
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++// Popup by Sender
++////////////////////////
++
++static void prv_notification_popup_grouping_range_menu_select(OptionMenu *option_menu,
++                                                              int selection, void *context) {
++  alerts_preferences_set_notification_popup_grouping_range((NotificationGroupingRange)selection);
++  app_window_stack_remove(&option_menu->window, true /* animated */);
++}
++
++static void prv_notification_popup_grouping_range_menu_push(SettingsNotificationsData *data) {
++  const OptionMenuCallbacks callbacks = {
++    .select = prv_notification_popup_grouping_range_menu_select,
++  };
++  /// Title for the setting that shows a sender's earlier notifications in the popup
++  const char *title = pbl_i18n_noop("Popup by Sender");
++  settings_option_menu_push(title, OptionMenuContentType_SingleLine,
++                            alerts_preferences_get_notification_popup_grouping_range(), &callbacks,
++                            PBL_ARRAY_SIZE(s_notification_grouping_range_labels),
++                            true /* icons_enabled */, s_notification_grouping_range_labels, data);
++}
++#endif
++
+ // Menu Layer Callbacks
+ ////////////////////////
+ 
+@@ -389,6 +415,15 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
+           [alerts_preferences_get_notification_grouping_range()];
+       break;
+     }
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++    case NotificationsItemPopupBySender: {
++      /// Notification settings item for showing a sender's earlier notifications in the popup
++      title = pbl_i18n_noop("Popup by Sender");
++      subtitle = s_notification_grouping_range_labels
++          [alerts_preferences_get_notification_popup_grouping_range()];
++      break;
++    }
++#endif
+     case NotificationsItemStatusBarStyle: {
+       /// String within Settings->Notifications that selects the notification status bar style
+       title = pbl_i18n_noop("Status Bar");
+@@ -438,6 +473,11 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
+     case NotificationsItemGroupBySender:
+       prv_notification_grouping_range_menu_push(data);
+       break;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++    case NotificationsItemPopupBySender:
++      prv_notification_popup_grouping_range_menu_push(data);
++      break;
++#endif
+     case NotificationsItemStatusBarStyle:
+       prv_status_bar_style_menu_push(data);
+       break;
+diff --git a/pebble/include/pebble/services/notifications/alerts_preferences_private.h b/pebble/include/pebble/services/notifications/alerts_preferences_private.h
+index 226d54e0..270e1780 100644
+--- a/pebble/include/pebble/services/notifications/alerts_preferences_private.h
++++ b/pebble/include/pebble/services/notifications/alerts_preferences_private.h
 @@ -177,6 +177,21 @@ NotificationGroupingRange alerts_preferences_get_notification_grouping_range(voi
   */
  void alerts_preferences_set_notification_grouping_range(NotificationGroupingRange range);
@@ -57,111 +158,9 @@ index fafd855b..8d4214d6 100644
  /** @brief Style of the clock in the notification window status bar. */
  typedef enum {
    /** Regular clock (default). */
-diff --git a/pebble/apps/system/notifications_history.c b/pebble/apps/system/notifications_history.c
-index 33ec1282..7bf969d7 100644
---- a/pebble/apps/system/notifications_history.c
-+++ b/pebble/apps/system/notifications_history.c
-@@ -96,6 +96,11 @@ static const char *prv_group_sender_for_item(const TimelineItem *item, char *buf
-   return start;
- }
- 
-+const char *notifications_history_group_key(const TimelineItem *item, char *buffer,
-+                                            size_t buffer_size) {
-+  return prv_group_sender_for_item(item, buffer, buffer_size);
-+}
-+
- const char *notifications_history_group_label(const char *sender) {
-   const char *separator = strchr(sender, NOTIFICATIONS_HISTORY_GROUP_KEY_SEPARATOR);
-   return separator ? separator + 1 : sender;
-diff --git a/pebble/apps/system/notifications_history.h b/pebble/apps/system/notifications_history.h
-index 78e729c2..24b4f56a 100644
---- a/pebble/apps/system/notifications_history.h
-+++ b/pebble/apps/system/notifications_history.h
-@@ -65,5 +65,9 @@ bool notifications_history_has_collapsed_groups(const NotificationHistory *histo
- bool notifications_history_row_is_collapsed_group(const NotificationHistoryRow *row);
- const Uuid *notifications_history_row_get_latest_id(const NotificationHistoryRow *row);
- 
-+//! Writes the sender key of @p item; returns it (inside @p buffer) or NULL if it is not grouped
-+const char *notifications_history_group_key(const TimelineItem *item, char *buffer,
-+                                            size_t buffer_size);
-+
- //! The sender to show for a group's sender key
- const char *notifications_history_group_label(const char *sender);
-diff --git a/pebble/apps/system/settings/notifications.c b/pebble/apps/system/settings/notifications.c
-index b3e159f9..7d073ae4 100644
---- a/pebble/apps/system/settings/notifications.c
-+++ b/pebble/apps/system/settings/notifications.c
-@@ -39,6 +39,9 @@ enum NotificationsItem {
-   NotificationsItemVibeDelay,
-   NotificationsItemBacklight,
-   NotificationsItemGroupBySender,
-+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
-+  NotificationsItemPopupBySender,
-+#endif
-   NotificationsItemStatusBarStyle,
-   NotificationsItem_Count,
- };
-@@ -329,6 +332,29 @@ static void prv_notification_grouping_range_menu_push(SettingsNotificationsData
-                             true /* icons_enabled */, s_notification_grouping_range_labels, data);
- }
- 
-+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
-+// Popup by Sender
-+////////////////////////
-+
-+static void prv_notification_popup_grouping_range_menu_select(OptionMenu *option_menu,
-+                                                              int selection, void *context) {
-+  alerts_preferences_set_notification_popup_grouping_range((NotificationGroupingRange)selection);
-+  app_window_stack_remove(&option_menu->window, true /* animated */);
-+}
-+
-+static void prv_notification_popup_grouping_range_menu_push(SettingsNotificationsData *data) {
-+  const OptionMenuCallbacks callbacks = {
-+    .select = prv_notification_popup_grouping_range_menu_select,
-+  };
-+  /// Title for the setting that shows a sender's earlier notifications in the popup
-+  const char *title = pbl_i18n_noop("Popup by Sender");
-+  settings_option_menu_push(title, OptionMenuContentType_SingleLine,
-+                            alerts_preferences_get_notification_popup_grouping_range(), &callbacks,
-+                            ARRAY_LENGTH(s_notification_grouping_range_labels),
-+                            true /* icons_enabled */, s_notification_grouping_range_labels, data);
-+}
-+#endif
-+
- // Menu Layer Callbacks
- ////////////////////////
- 
-@@ -386,6 +412,15 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
-           [alerts_preferences_get_notification_grouping_range()];
-       break;
-     }
-+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
-+    case NotificationsItemPopupBySender: {
-+      /// Notification settings item for showing a sender's earlier notifications in the popup
-+      title = pbl_i18n_noop("Popup by Sender");
-+      subtitle = s_notification_grouping_range_labels
-+          [alerts_preferences_get_notification_popup_grouping_range()];
-+      break;
-+    }
-+#endif
-     case NotificationsItemStatusBarStyle: {
-       /// String within Settings->Notifications that selects the notification status bar style
-       title = pbl_i18n_noop("Status Bar");
-@@ -435,6 +470,11 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
-     case NotificationsItemGroupBySender:
-       prv_notification_grouping_range_menu_push(data);
-       break;
-+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
-+    case NotificationsItemPopupBySender:
-+      prv_notification_popup_grouping_range_menu_push(data);
-+      break;
-+#endif
-     case NotificationsItemStatusBarStyle:
-       prv_status_bar_style_menu_push(data);
-       break;
 diff --git a/pebble/popups/notifications/notification_sender_popup.c b/pebble/popups/notifications/notification_sender_popup.c
 new file mode 100644
-index 00000000..1203ab1d
+index 00000000..a14372d6
 --- /dev/null
 +++ b/pebble/popups/notifications/notification_sender_popup.c
 @@ -0,0 +1,273 @@
@@ -173,7 +172,7 @@ index 00000000..1203ab1d
 +#include <stdio.h>
 +#include <string.h>
 +
-+#include <pbl/services/clock.h>
++#include <pebble/services/clock.h>
 +#include <pbl/util/math.h>
 +#include <pbl/util/size.h>
 +#include <pbl/util/units.h>
@@ -216,8 +215,8 @@ index 00000000..1203ab1d
 +
 +#include <pbl/kernel/time.h>
 +#include <pbl/logging/logging.h>
-+#include <pbl/services/notifications/notification_storage.h>
-+#include <pbl/services/timeline/attribute.h>
++#include <pebble/services/notifications/notification_storage.h>
++#include <pebble/services/timeline/attribute.h>
 +
 +#include <applib/applib_malloc.auto.h>
 +#include <apps/system/notifications_history.h>
@@ -267,7 +266,7 @@ index 00000000..1203ab1d
 +
 +  // Keep the newest ones
 +  int slot = collect->count;
-+  if (slot == ARRAY_LENGTH(collect->messages)) {
++  if (slot == PBL_ARRAY_SIZE(collect->messages)) {
 +    slot = 0;
 +    for (int i = 1; i < collect->count; i++) {
 +      if (collect->messages[i].timestamp < collect->messages[slot].timestamp) {
@@ -320,7 +319,7 @@ index 00000000..1203ab1d
 +    {.id = AttributeIdBody, .cstring = collect->strings[3]},
 +  };
 +  AttributeList attr_list = {
-+    .num_attributes = ARRAY_LENGTH(attributes),
++    .num_attributes = PBL_ARRAY_SIZE(attributes),
 +    .attributes = attributes,
 +  };
 +  notification_storage_iterate_strings_after(cutoff, &attr_list, STRING_BUFFER_SIZE, prv_collect_cb,
@@ -349,7 +348,7 @@ index 00000000..1203ab1d
 +    return item;
 +  }
 +
-+  NotificationSenderPopupMessage older[ARRAY_LENGTH(collect->messages)];
++  NotificationSenderPopupMessage older[PBL_ARRAY_SIZE(collect->messages)];
 +  for (int i = 0; i < collect->count; i++) {
 +    older[i] = (NotificationSenderPopupMessage){
 +      .timestamp = collect->messages[i].timestamp,
@@ -401,7 +400,7 @@ index 00000000..1203ab1d
 +  if (!collect) {
 +    return 0;
 +  }
-+  const int count = MIN(collect->count, max_ids);
++  const int count = PBL_MIN(collect->count, max_ids);
 +  for (int i = 0; i < count; i++) {
 +    ids[i] = collect->messages[i].id;
 +  }
@@ -440,7 +439,7 @@ index 00000000..1203ab1d
 +#endif
 diff --git a/pebble/popups/notifications/notification_sender_popup.h b/pebble/popups/notifications/notification_sender_popup.h
 new file mode 100644
-index 00000000..0805f7fe
+index 00000000..cc3cc9af
 --- /dev/null
 +++ b/pebble/popups/notifications/notification_sender_popup.h
 @@ -0,0 +1,44 @@
@@ -453,8 +452,8 @@ index 00000000..0805f7fe
 +#include <stddef.h>
 +#include <time.h>
 +
-+#include <pbl/services/notifications/alerts_preferences_private.h>
-+#include <pbl/services/timeline/item.h>
++#include <pebble/services/notifications/alerts_preferences_private.h>
++#include <pebble/services/timeline/item.h>
 +
 +//! Most messages shown on one sender card, the new one included
 +#define NOTIFICATION_SENDER_POPUP_MAX_MESSAGES 10
@@ -489,7 +488,7 @@ index 00000000..0805f7fe
 +bool notification_sender_popup_same_sender(const Uuid *a, const Uuid *b);
 +#endif
 diff --git a/pebble/popups/notifications/notification_window.c b/pebble/popups/notifications/notification_window.c
-index 34ca2cde..3097da3b 100644
+index 928c8f92..33f7bce9 100644
 --- a/pebble/popups/notifications/notification_window.c
 +++ b/pebble/popups/notifications/notification_window.c
 @@ -5,6 +5,9 @@
@@ -502,7 +501,7 @@ index 34ca2cde..3097da3b 100644
  
  #include <inttypes.h>
  #include <stdio.h>
-@@ -93,6 +96,9 @@ static void prv_handle_notification_removed_common(Uuid *, NotificationType);
+@@ -99,6 +102,9 @@ static void prv_handle_notification_removed_common(Uuid *, NotificationType);
  static bool prv_should_pop_due_to_inactivity(void);
  
  static void prv_do_notification_vibe(NotificationWindowData *data, Uuid *id);
@@ -512,7 +511,7 @@ index 34ca2cde..3097da3b 100644
  
  /////////////////////
  // Helpers
-@@ -529,6 +535,11 @@ PBL_T_STATIC LayoutLayer *prv_get_layout_handler(SwapLayer *swap_layer, int8_t r
+@@ -726,6 +732,11 @@ PBL_T_STATIC LayoutLayer *prv_get_layout_handler(SwapLayer *swap_layer, int8_t r
        PBL_LOG_ERR("Failed to read notification");
        goto cleanup;
      }
@@ -524,7 +523,7 @@ index 34ca2cde..3097da3b 100644
    } else if (type == NotificationReminder) {
      // validate reminder
      int rv = reminder_db_read_item(item, id);
-@@ -1513,6 +1524,13 @@ static void prv_handle_action_result(PebbleSysNotificationActionResult *action_r
+@@ -1710,6 +1721,13 @@ static void prv_handle_action_result(PebbleSysNotificationActionResult *action_r
  
    // the notification has been acted on. Remove it.
    NotificationWindowData *data = &s_notification_window_data;
@@ -538,7 +537,7 @@ index 34ca2cde..3097da3b 100644
    notification_storage_set_status(&action_result->id, TimelineItemStatusActioned);
    data->notifications_modified = true;
  
-@@ -1601,6 +1619,65 @@ static bool prv_notification_is_phone_silent(Uuid *id) {
+@@ -1798,6 +1816,65 @@ static bool prv_notification_is_phone_silent(Uuid *id) {
    return is_phone_silent;
  }
  
@@ -580,7 +579,7 @@ index 34ca2cde..3097da3b 100644
 +    return;
 +  }
 +  Uuid older[NOTIFICATION_SENDER_POPUP_MAX_MESSAGES - 1];
-+  const int num_older = notification_sender_popup_older_ids(&item, older, ARRAY_LENGTH(older));
++  const int num_older = notification_sender_popup_older_ids(&item, older, PBL_ARRAY_SIZE(older));
 +  timeline_item_free_allocated_buffer(&item);
 +
 +  for (int i = 0; i < num_older; i++) {
@@ -604,7 +603,7 @@ index 34ca2cde..3097da3b 100644
  static void prv_handle_notification_added_common(Uuid *id, NotificationType type) {
    NotificationWindowData *data = &s_notification_window_data;
    prv_log_notification_vibe("received", id);
-@@ -1635,8 +1712,19 @@ static void prv_handle_notification_added_common(Uuid *id, NotificationType type
+@@ -1832,8 +1909,19 @@ static void prv_handle_notification_added_common(Uuid *id, NotificationType type
    bool is_new = !window_stack_contains_window(window_stack, &data->window);
    bool in_view = window_is_on_screen(&data->window);
  
@@ -625,7 +624,7 @@ index 34ca2cde..3097da3b 100644
      data->first_notif_loaded = false;
      prv_show_peek_for_notification(data, id, true /* is_first_notification */);
 diff --git a/pebble/services/notifications/alerts_preferences.c b/pebble/services/notifications/alerts_preferences.c
-index d442c37f..8a47b511 100644
+index 33ba745c..d6aea63e 100644
 --- a/pebble/services/notifications/alerts_preferences.c
 +++ b/pebble/services/notifications/alerts_preferences.c
 @@ -118,6 +118,10 @@ static bool s_notification_dismissal_sync = false;
@@ -665,7 +664,7 @@ index d442c37f..8a47b511 100644
  NotificationStatusBarStyle alerts_preferences_get_notification_status_bar_style(void) {
    return s_notification_status_bar_style;
  }
-@@ -1003,6 +1019,7 @@ void alerts_preferences_handle_blob_db_event(PebbleBlobDBEvent *event) {
+@@ -1005,6 +1021,7 @@ void alerts_preferences_handle_blob_db_event(PebbleBlobDBEvent *event) {
    RELOAD_IF_MATCH(PREF_KEY_NOTIF_RESPECT_PHONE_SILENCE, s_notification_respect_phone_silence);
    RELOAD_IF_MATCH(PREF_KEY_NOTIF_DISMISSAL_SYNC, s_notification_dismissal_sync);
    RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
@@ -749,13 +748,6 @@ index 00000000..57320a16
 +  notification_sender_popup_format_body(small, sizeof(small), older, 1, 60, "b");
 +  cl_assert_equal_s(small, "0:00 a\n");
 +}
-diff --git a/third_party/nonfree/pebbleos-nonfree b/third_party/nonfree/pebbleos-nonfree
-index 5ab558e5..8482325e 160000
---- a/third_party/nonfree/pebbleos-nonfree
-+++ b/third_party/nonfree/pebbleos-nonfree
-@@ -1 +1 @@
--Subproject commit 5ab558e55e43b93a51ec9509b6e7d7418d500598
-+Subproject commit 8482325ed10f3c727010287e3c702fef6b154a4e
 -- 
 2.43.0
 

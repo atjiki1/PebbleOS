@@ -1,0 +1,53 @@
+From a205df8fb7542ade6e44f97468619345d742caf9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 15:26:34 +0900
+Subject: [PATCH 17/18] settings/bluetooth: keep the pairing hint within the
+ screen
+
+With only the phone paired, the hint for a second device made the last row taller
+than the screen, and scrolling down showed an empty screen. The hint is shorter and
+the row never grows past the screen.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/apps/system/settings/bluetooth.c | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/pebble/apps/system/settings/bluetooth.c b/pebble/apps/system/settings/bluetooth.c
+index eaab7f46..d3663332 100644
+--- a/pebble/apps/system/settings/bluetooth.c
++++ b/pebble/apps/system/settings/bluetooth.c
+@@ -15,6 +15,7 @@
+ #include <pbl/i18n/i18n.h>
+ #include <pbl/kernel/assert.h>
+ #include <pbl/logging/logging.h>
++#include <pbl/util/math.h>
+ #include <pbl/util/string.h>
+ 
+ #include <applib/app.h>
+@@ -300,9 +301,7 @@ static const char *prv_get_hint(SettingsBluetoothData *data) {
+ #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+   // One phone and one second device can be paired.
+   if (list_count(data->remote_list_head) == 1) {
+-    return pbl_i18n_get(
+-        "To add a second device, pair it from its Bluetooth settings while this menu is open.",
+-        data);
++    return pbl_i18n_get("Pair a second device from its Bluetooth settings.", data);
+   }
+   if (data->remote_list_head) {
+     return pbl_i18n_get("Forget a device to pair a new device.", data);
+@@ -343,6 +342,10 @@ static int16_t prv_get_hint_height(SettingsBluetoothData *data, uint16_t row, GF
+     *font = system_theme_get_font_for_default_size(TextStyleFont_MenuCellSubtitle);
+     height = prv_get_hint_height_for_font(data, *font);
+   }
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // A row taller than the screen scrolls out of view
++  height = PBL_MIN(height, max_height);
++#endif
+   return height;
+ }
+ 
+-- 
+2.43.0
+

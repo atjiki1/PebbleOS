@@ -1,0 +1,91 @@
+From 86163182257c21977686f85555ff9de1360927cb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 11:37:30 +0900
+Subject: [PATCH 07/18] bluetooth/adv: keep advertising while links are free
+
+With max_connections above 1, advertising goes on until that many links are up, so a
+second device can connect next to the phone.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ include/pbl/bluetooth/adv.h |  2 ++
+ subsys/bluetooth/adv/adv.c  | 19 +++++++++++++------
+ 2 files changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/include/pbl/bluetooth/adv.h b/include/pbl/bluetooth/adv.h
+index 6a63a23d..7b91f080 100644
+--- a/include/pbl/bluetooth/adv.h
++++ b/include/pbl/bluetooth/adv.h
+@@ -70,6 +70,8 @@ struct pbl_bt_adv_config {
+    * @param short_interval Whether it airs at the short interval.
+    */
+   void (*changed)(const struct pbl_bt_adv *adv, bool short_interval);
++  /** Links the controller takes; advertising goes on until they are all up. 0 means 1. */
++  uint8_t max_connections;
+ };
+ 
+ /**
+diff --git a/subsys/bluetooth/adv/adv.c b/subsys/bluetooth/adv/adv.c
+index 1a550278..e5880409 100644
+--- a/subsys/bluetooth/adv/adv.c
++++ b/subsys/bluetooth/adv/adv.c
+@@ -23,7 +23,8 @@ static PBL_MUTEX_DEFINE(s_lock);
+ static PBL_DELAYED_WORK_DEFINE(s_work, prv_work_fn);
+ static struct ble_gap_event_listener s_listener;
+ static const struct pbl_bt_adv_config *s_config;
+-static bool s_connected;
++//! Links up; advertising pauses once they reach the configured maximum.
++static uint8_t s_num_connected;
+ static const struct pbl_bt_adv *s_airing;
+ static bool s_airing_short;
+ static uint64_t s_churn_window_start;
+@@ -91,7 +92,9 @@ static void prv_update(void) {
+   bool short_interval;
+   int rc;
+ 
+-  if (s_config != nullptr && !s_connected) {
++  const uint8_t max_connections =
++      (s_config != nullptr && s_config->max_connections > 1U) ? s_config->max_connections : 1U;
++  if (s_config != nullptr && s_num_connected < max_connections) {
+     for (size_t i = 0; i < s_config->num_advs; i++) {
+       if (s_config->advs[i]->enabled) {
+         adv = s_config->advs[i];
+@@ -178,10 +181,14 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
+   if (s_config != nullptr) {
+     if (event->type == BLE_GAP_EVENT_CONNECT) {
+       /* A connection that failed ended the advertising all the same. */
+-      s_connected = (event->connect.status == 0);
++      if (event->connect.status == 0 && s_num_connected < UINT8_MAX) {
++        s_num_connected++;
++      }
+       prv_set_airing(nullptr, false);
+     } else {
+-      s_connected = false;
++      if (s_num_connected > 0U) {
++        s_num_connected--;
++      }
+       prv_resume();
+     }
+     prv_update();
+@@ -198,7 +205,7 @@ void pbl_bt_adv_start(const struct pbl_bt_adv_config *config) {
+     config->advs[i]->short_until = 0U;
+   }
+   s_config = config;
+-  s_connected = false;
++  s_num_connected = 0;
+   s_airing = nullptr;
+   s_churn_count = 0;
+   pbl_mutex_unlock(&s_lock);
+@@ -246,7 +253,7 @@ void pbl_bt__adv_handle_sync(void) {
+   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+   if (s_config != nullptr) {
+     /* The controller forgot what it aired. */
+-    s_connected = false;
++    s_num_connected = 0;
+     prv_set_airing(nullptr, false);
+     prv_update();
+   }
+-- 
+2.43.0
+

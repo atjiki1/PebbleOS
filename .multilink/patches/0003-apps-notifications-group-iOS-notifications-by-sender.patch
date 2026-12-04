@@ -1,7 +1,7 @@
-From ffa590b97dc963cef4ec78b6eb27971ab1ee390f Mon Sep 17 00:00:00 2001
+From 72768eef496ca3a360732d2cbd3978f34da0e5eb Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 10:04:30 +0900
-Subject: [PATCH 09/12] apps/notifications: group iOS notifications by sender
+Subject: [PATCH 03/18] apps/notifications: group iOS notifications by sender
 
 With the multi-link experiment, Group by Sender also covers ANCS
 notifications from the iPhone and the secondary iPad. The group key is
@@ -27,7 +27,7 @@ Assisted-by: LLM
  create mode 100644 tests/pebble/apps/system_apps/notifications/test_notifications_history_ios.c
 
 diff --git a/pebble/apps/system/notifications.c b/pebble/apps/system/notifications.c
-index 2b27834d..b33cea38 100644
+index 25c02b54..1cd99d35 100644
 --- a/pebble/apps/system/notifications.c
 +++ b/pebble/apps/system/notifications.c
 @@ -118,9 +118,15 @@ static void prv_load_notification_storage(NotificationsData *data) {
@@ -45,7 +45,7 @@ index 2b27834d..b33cea38 100644
 +#endif
    };
    AttributeList attr_list = {
-     .num_attributes = ARRAY_LENGTH(attributes),
+     .num_attributes = PBL_ARRAY_SIZE(attributes),
 @@ -240,7 +246,11 @@ static void prv_add_row_notifications(const NotificationHistoryRow *row) {
  
  static bool prv_push_group_notification_window(const NotificationGroupWindow *group_window,
@@ -112,13 +112,13 @@ index 2b27834d..b33cea38 100644
    const char *format = pbl_i18n_get("%s (%u)", data);
    const int title_length = snprintf(nullptr, 0, format, sender, (unsigned int)row->group.count);
 diff --git a/pebble/apps/system/notifications_history.c b/pebble/apps/system/notifications_history.c
-index e6c33029..33ec1282 100644
+index 2d62ba06..5ea7a5f1 100644
 --- a/pebble/apps/system/notifications_history.c
 +++ b/pebble/apps/system/notifications_history.c
-@@ -7,6 +7,7 @@
+@@ -5,6 +5,7 @@
  
- #include <pbl/services/timeline/attribute.h>
- #include <pbl/services/timeline/timeline.h>
+ #include <string.h>
+ 
 +#include <pbl/util/math.h>
  #include <pbl/util/string.h>
  
@@ -141,7 +141,7 @@ index e6c33029..33ec1282 100644
 +#endif
  
    const char *sender = attribute_get_string(&item->attr_list, AttributeIdSender, "");
-   const bool from_title = IS_EMPTY_STRING(sender);
+   const bool from_title = PBL_IS_EMPTY_STRING(sender);
 @@ -50,8 +57,10 @@ static const char *prv_group_sender_for_item(const TimelineItem *item, char *buf
      sender = attribute_get_string(&item->attr_list, AttributeIdTitle, "");
    }
@@ -149,7 +149,7 @@ index e6c33029..33ec1282 100644
 -  strncpy(buffer, sender, buffer_size - 1);
 -  buffer[buffer_size - 1] = '\0';
 +  // Storage iteration reads at most ATTRIBUTE_TITLE_MAX_LEN bytes; cut full items the same way
-+  const size_t max_len = MIN(buffer_size - 1, (size_t)ATTRIBUTE_TITLE_MAX_LEN);
++  const size_t max_len = PBL_MIN(buffer_size - 1, (size_t)ATTRIBUTE_TITLE_MAX_LEN);
 +  strncpy(buffer, sender, max_len);
 +  buffer[max_len] = '\0';
    string_strip_trailing_whitespace(buffer, buffer);
@@ -159,16 +159,16 @@ index e6c33029..33ec1282 100644
      }
    }
  
--  return IS_EMPTY_STRING(start) ? nullptr : start;
-+  if (IS_EMPTY_STRING(start)) {
+-  return PBL_IS_EMPTY_STRING(start) ? nullptr : start;
++  if (PBL_IS_EMPTY_STRING(start)) {
 +    return nullptr;
 +  }
 +
 +#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
 +  // iOS: keep the same name in different apps apart, "<app id>\x1f<sender>"
 +  const char *app_id = attribute_get_string(&item->attr_list, AttributeIdiOSAppIdentifier, "");
-+  if (is_ancs && !IS_EMPTY_STRING(app_id)) {
-+    const size_t app_id_len = MIN(strlen(app_id), (size_t)ATTRIBUTE_TITLE_MAX_LEN);
++  if (is_ancs && !PBL_IS_EMPTY_STRING(app_id)) {
++    const size_t app_id_len = PBL_MIN(strlen(app_id), (size_t)ATTRIBUTE_TITLE_MAX_LEN);
 +    const size_t sender_len = strlen(start);
 +    if (app_id_len + 1 + sender_len + 1 > buffer_size) {
 +      return start;
@@ -199,12 +199,12 @@ index e6c33029..33ec1282 100644
    if (history->group_by_sender && (item->header.timestamp >= history->grouping_cutoff)) {
      sender = prv_group_sender_for_item(item, buffer, sizeof(buffer));
 diff --git a/pebble/apps/system/notifications_history.h b/pebble/apps/system/notifications_history.h
-index aae0cad6..78e729c2 100644
+index a493375b..4725292b 100644
 --- a/pebble/apps/system/notifications_history.h
 +++ b/pebble/apps/system/notifications_history.h
-@@ -9,6 +9,10 @@
- #include <pbl/services/timeline/item.h>
- #include <pbl/util/list.h>
+@@ -10,6 +10,10 @@
+ #include <pebble/services/notifications/alerts_preferences_private.h>
+ #include <pebble/services/timeline/item.h>
  
 +//! Separates the app from the sender in an iOS group key
 +#define NOTIFICATIONS_HISTORY_GROUP_KEY_SEPARATOR '\x1f'
@@ -213,7 +213,7 @@ index aae0cad6..78e729c2 100644
  typedef struct NotificationHistoryEntry {
    Uuid id;
    time_t timestamp;
-@@ -60,3 +64,6 @@ NotificationHistoryRow *notifications_history_get_row(const NotificationHistory
+@@ -61,3 +65,6 @@ NotificationHistoryRow *notifications_history_get_row(const NotificationHistory
  bool notifications_history_has_collapsed_groups(const NotificationHistory *history);
  bool notifications_history_row_is_collapsed_group(const NotificationHistoryRow *row);
  const Uuid *notifications_history_row_get_latest_id(const NotificationHistoryRow *row);
@@ -221,10 +221,10 @@ index aae0cad6..78e729c2 100644
 +//! The sender to show for a group's sender key
 +const char *notifications_history_group_label(const char *sender);
 diff --git a/pebble/popups/notifications/notification_window.c b/pebble/popups/notifications/notification_window.c
-index c4d45328..34ca2cde 100644
+index 8fbfbcfd..928c8f92 100644
 --- a/pebble/popups/notifications/notification_window.c
 +++ b/pebble/popups/notifications/notification_window.c
-@@ -1425,7 +1425,17 @@ void notification_window_init(bool is_modal) {
+@@ -1622,7 +1622,17 @@ void notification_window_init(bool is_modal) {
  
  void notification_window_init_history(bool allow_dismiss_all) {
    prv_init_notification_window(false, allow_dismiss_all);
@@ -242,7 +242,7 @@ index c4d45328..34ca2cde 100644
  
  void notification_window_show() {
    if (s_notification_window_data.is_modal) {
-@@ -1762,6 +1772,11 @@ void app_notification_window_add_new_notification_by_id(Uuid *id) {
+@@ -1959,6 +1969,11 @@ void app_notification_window_add_new_notification_by_id(Uuid *id) {
    if (!s_in_use || data->is_modal) {
      return;
    }
@@ -255,10 +255,10 @@ index c4d45328..34ca2cde 100644
    bool should_focus = (app_window_stack_get_top_window() == &data->window);
    notification_window_add_notification_by_id(id);
 diff --git a/pebble/popups/notifications/notification_window.h b/pebble/popups/notifications/notification_window.h
-index a1fe9149..27c6e697 100644
+index 9544b16b..529f6ce5 100644
 --- a/pebble/popups/notifications/notification_window.h
 +++ b/pebble/popups/notifications/notification_window.h
-@@ -14,6 +14,11 @@ void notification_window_init(bool is_modal);
+@@ -13,6 +13,11 @@ void notification_window_init(bool is_modal);
  
  void notification_window_init_history(bool allow_dismiss_all);
  
@@ -271,10 +271,10 @@ index a1fe9149..27c6e697 100644
  
  bool notification_window_is_modal(void);
 diff --git a/pebble/popups/notifications/notification_window_private.h b/pebble/popups/notifications/notification_window_private.h
-index 849a7183..24530e07 100644
+index d377b270..16344a66 100644
 --- a/pebble/popups/notifications/notification_window_private.h
 +++ b/pebble/popups/notifications/notification_window_private.h
-@@ -20,6 +20,10 @@ typedef struct NotificationWindowData {
+@@ -21,6 +21,10 @@ typedef struct NotificationWindowData {
    bool pop_timer_is_final;     // true, if pop_timer_id cannot be rescheduled anymore
  
    bool is_modal;
@@ -303,7 +303,7 @@ index 7db0ee9c..7461e3a1 100644
 +)
 diff --git a/tests/pebble/apps/system_apps/notifications/test_notifications_history_ios.c b/tests/pebble/apps/system_apps/notifications/test_notifications_history_ios.c
 new file mode 100644
-index 00000000..8f597c3b
+index 00000000..3d82fcdb
 --- /dev/null
 +++ b/tests/pebble/apps/system_apps/notifications/test_notifications_history_ios.c
 @@ -0,0 +1,125 @@
@@ -312,8 +312,8 @@ index 00000000..8f597c3b
 +
 +#include <string.h>
 +
-+#include <pbl/services/timeline/attribute.h>
-+#include <pbl/services/timeline/timeline.h>
++#include <pebble/services/timeline/attribute.h>
++#include <pebble/services/timeline/timeline.h>
 +
 +#include <apps/system/notifications_history.h>
 +#include <clar.h>
