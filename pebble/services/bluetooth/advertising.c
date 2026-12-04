@@ -19,7 +19,13 @@
 #include <mfg/mfg_serials.h>
 #include <pebble/services/bluetooth/advertising.h>
 #include <pebble/services/bluetooth/local_id.h>
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include <pebble/services/bluetooth/link.h>
+#endif
 #include <system/version.h>
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include <syscfg/syscfg.h>
+#endif
 
 PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
 
@@ -146,9 +152,23 @@ static const struct pbl_bt_adv_config s_config = {
   .churn_window_secs = CHURN_WINDOW_S,
   .gap_event = pbl_bt_gap_event_handler,
   .changed = prv_changed,
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  .max_connections = MYNEWT_VAL(BLE_MAX_CONNECTIONS),
+#endif
 };
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT) && defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
+//! Asked for by the bonding: some peer is bonded
+static bool s_reconnect_wanted;
+//! Aired: a bonded peer is also not connected
+static bool s_reconnect_on;
+#endif
+
 void bt_advertising_init(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT) && defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
+  s_reconnect_wanted = false;
+  s_reconnect_on = false;
+#endif
   pbl_bt_adv_start(&s_config);
 }
 
@@ -164,8 +184,29 @@ void bt_advertising_set_discoverable(bool discoverable) {
   }
 }
 
-void bt_advertising_set_reconnectable(bool reconnectable) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+// With a link to spare, reconnection airs only while a bonded peer is away.
+void bt_advertising_refresh_reconnectable(void) {
 #ifdef CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT
+  const bool on = s_reconnect_wanted && bt_link_has_unconnected_bond();
+  if (on == s_reconnect_on) {
+    return;
+  }
+  s_reconnect_on = on;
+  if (on) {
+    pbl_bt_adv_enable(&s_reconnect, RECONNECT_SHORT_S);
+  } else {
+    pbl_bt_adv_disable(&s_reconnect);
+  }
+#endif
+}
+#endif
+
+void bt_advertising_set_reconnectable(bool reconnectable) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT) && defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
+  s_reconnect_wanted = reconnectable;
+  bt_advertising_refresh_reconnectable();
+#elif defined(CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT)
   if (reconnectable) {
     pbl_bt_adv_enable(&s_reconnect, RECONNECT_SHORT_S);
   } else {
