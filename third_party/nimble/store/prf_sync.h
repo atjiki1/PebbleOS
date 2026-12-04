@@ -5,6 +5,8 @@
 
 #include <stdbool.h>
 
+#include <nimble/ble.h>
+
 /*
  * Keeps the PRF store, which holds one bonding, in line with the config store: the bonding
  * written last is the one it holds.
@@ -24,3 +26,12 @@ bool nimble_store__prf_sync_load(void);
  * @return 0 on success, a code of the host otherwise.
  */
 int nimble_store__prf_sync_save(void);
+
+/**
+ * Whether a bonding is kept out of the PRF store, e.g. that of a second device next to the
+ * phone. Weak: none by default.
+ *
+ * @param addr Identity address of the peer.
+ * @param is_new true if the config store did not have the peer before.
+ */
+bool nimble_store__prf_sync_skips(const ble_addr_t *addr, bool is_new);
