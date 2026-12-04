@@ -30,6 +30,9 @@
 #include <pebble/services/bluetooth/bonding.h>
 #include <pebble/services/bluetooth/link.h>
 #include <pebble/services/bluetooth/local_id.h>
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include <pebble/services/bluetooth/pairability.h>
+#endif
 #include <resource/resource_ids.auto.h>
 #include <shell/normal/app_idle_timeout.h>
 #include <shell/system_theme.h>
@@ -68,6 +71,10 @@ typedef struct SettingsBluetoothData {
   GBitmap icon_heap_bitmap[NumIcons];
 
   ListNode *remote_list_head;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  //! A second device may pair while the menu is open
+  bool did_enable_secondary_pairing;
+#endif
 
   char header_buffer[HEADER_BUFFER_SIZE];
   ToggleState toggle_state;
@@ -281,9 +288,21 @@ static int16_t prv_get_row_base_height(SettingsBluetoothData *data, uint16_t row
 }
 
 static const char *prv_get_hint(SettingsBluetoothData *data) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // One phone and one second device can be paired.
+  if (list_count(data->remote_list_head) == 1) {
+    return pbl_i18n_get(
+        "To add a second device, pair it from its Bluetooth settings while this menu is open.",
+        data);
+  }
+  if (data->remote_list_head) {
+    return pbl_i18n_get("Forget a device to pair a new device.", data);
+  }
+#else
   if (data->remote_list_head) {
     return pbl_i18n_get("Forget this device to pair a new device.", data);
   }
+#endif
   if (bt_ctl_is_airplane_mode_on()) {
     return pbl_i18n_get("Disable Airplane Mode to connect.", data);
   }
@@ -452,6 +471,16 @@ static void prv_expand_cb(SettingsCallbacks *context) {
 
   // Reload & redraw after pairing popup
   app_focus_service_subscribe_handlers((AppFocusHandlers){.did_focus = prv_focus_handler});
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // With the phone paired and no second device yet, one may pair from its own settings
+  if (!data->did_enable_secondary_pairing && !bt_ctl_is_airplane_mode_on() &&
+      pbl_bt_bond_count() == 1) {
+    bt_bonding_set_secondary_pairing(true);
+    bt_pairability_use();
+    data->did_enable_secondary_pairing = true;
+  }
+#endif
 }
 
 // Turns off services that are part of the bluetooth settings menu such as enabling
@@ -465,6 +494,14 @@ static void prv_hide_cb(SettingsCallbacks *context) {
   event_service_client_unsubscribe(&data->bt_pairing_event_info);
   event_service_client_unsubscribe(&data->ble_device_name_updated_event_info);
   app_focus_service_unsubscribe();
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (data->did_enable_secondary_pairing) {
+    bt_bonding_set_secondary_pairing(false);
+    bt_pairability_release();
+    data->did_enable_secondary_pairing = false;
+  }
+#endif
 }
 
 static void prv_deinit_cb(SettingsCallbacks *context) {
