@@ -1,6 +1,8 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <string.h>
+
 #include <pbl/bluetooth/ancs.h>
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
@@ -300,6 +302,41 @@ static bool prv_should_ignore_notification(uint32_t uid, time_t timestamp,
   return false;
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+// iOS numbers notifications again after a reconnection, so a removal only matches notifications
+// received over the current connection. Kept notifications then never go by a reused number.
+#define SESSION_UID_COUNT 128
+static uint32_t s_session_uids[SESSION_UID_COUNT];
+static uint32_t s_session_uid_used[SESSION_UID_COUNT / 32];
+static uint8_t s_session_uid_next;
+
+static bool prv_session_uid_used(unsigned int index) {
+  return (s_session_uid_used[index / 32] & (1UL << (index % 32))) != 0;
+}
+
+static bool prv_session_has_uid(uint32_t uid) {
+  for (unsigned int i = 0; i < SESSION_UID_COUNT; i++) {
+    if (prv_session_uid_used(i) && (s_session_uids[i] == uid)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void prv_session_remember_uid(uint32_t uid) {
+  if (prv_session_has_uid(uid)) {
+    return;
+  }
+  s_session_uids[s_session_uid_next] = uid;
+  s_session_uid_used[s_session_uid_next / 32] |= (1UL << (s_session_uid_next % 32));
+  s_session_uid_next = (s_session_uid_next + 1) % SESSION_UID_COUNT;
+}
+
+void ancs_notifications_forget_session(void) {
+  memset(s_session_uid_used, 0, sizeof(s_session_uid_used));
+}
+#endif
+
 void ancs_notifications_handle_message(const struct pbl_bt_ancs_notif *notif, bool is_recovered,
                                        const struct pbl_bt_ancs_attr *const *notif_attributes,
                                        const struct pbl_bt_ancs_attr *const *app_attributes) {
@@ -373,6 +410,9 @@ void ancs_notifications_handle_message(const struct pbl_bt_ancs_notif *notif, bo
   notification->header.ancs_notif = true;
   notification->header.silent = ((notif->flags & PBL_BT_ANCS_FLAG_SILENT) != 0);
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_session_remember_uid(uid);
+#endif
   notification_storage_lock();
   // filter out duplicate notifications
   CommonTimelineItemHeader existing_header;
@@ -415,6 +455,16 @@ void ancs_notifications_handle_session_lost(void) {
 
 void ancs_notifications_handle_notification_removed(const struct pbl_bt_ancs_notif *notif) {
   const uint32_t ancs_uid = notif->uid;
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (!prv_session_has_uid(ancs_uid)) {
+    PBL_LOG_DBG("Removal of a notification from an earlier connection: %" PRIu32, ancs_uid);
+    if (notif->category == PBL_BT_ANCS_CATEGORY_INCOMING_CALL) {
+      ancs_phone_call_handle_removed(ancs_uid);
+    }
+    return;
+  }
+#endif
 
   Uuid *notification_id = pbl_malloc_check(sizeof(Uuid));
 
