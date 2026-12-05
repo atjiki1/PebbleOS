@@ -265,6 +265,8 @@ void bt_advertising_refresh_reconnectable(void) {
   }
   s_reconnect_on = on;
   s_reconnect_solicits = solicits;
+  PBL_LOG_INFO("Reconnection advertising: %s%s", on ? "on" : "off",
+               solicits ? ", soliciting ANCS" : "");
   if (on) {
     // Aired again with the payload that fits
     pbl_bt_adv_enable(&s_reconnect, RECONNECT_SHORT_S);
