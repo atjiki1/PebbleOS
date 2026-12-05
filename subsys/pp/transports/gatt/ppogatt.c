@@ -23,6 +23,7 @@
 #include <pbl/util/list.h>
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
+#include <pbl/util/size.h>
 
 #include <host/ble_att.h>
 #include <host/ble_gap.h>
@@ -1233,6 +1234,62 @@ static void prv_forward_invalidate(uint8_t instance) {
   prv_unlock();
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+/*
+ * When the phone's Bluetooth restarts, the link can come back before the Pebble app hosts its
+ * service again, and the phone may not indicate Service Changed once it does. Without a retry
+ * the app's session stays down while the link is up.
+ */
+static const uint16_t s_forward_retry_delays_s[] = {10, 30, 60, 120, 300};
+static struct pbl_delayed_work s_forward_retry_work;
+static bool s_forward_retry_ready;
+static uint8_t s_forward_retries;
+//! The forward generation the retry is for
+static uint32_t s_forward_retry_generation;
+
+static void prv_forward_retry_main_cb(void *unused) {
+  if (s_forward_retry_generation != s_forward_generation ||
+      ble_gap_conn_find(s_forward_conn_handle, nullptr) != 0) {
+    return;
+  }
+
+  prv_lock();
+  const bool has_session = (s_reversed_active_conn_handle == s_forward_conn_handle) ||
+                           (prv_find_forward_client_with_instance(0) != nullptr);
+  prv_unlock();
+  if (has_session) {
+    return;
+  }
+
+  PBL_LOG_INFO("PPoGATT service still missing: looking again");
+  pbl_pp_gatt_handle_services_changed();
+}
+
+static void prv_forward_retry_fn(struct pbl_work *work) {
+  pbl_pp_main_call(prv_forward_retry_main_cb, nullptr);
+}
+
+static void prv_forward_retry_cancel(void) {
+  if (s_forward_retry_ready) {
+    pbl_delayed_work_cancel(&s_forward_retry_work);
+  }
+}
+
+static void prv_forward_retry_later(void) {
+  if (!s_forward_retry_ready) {
+    pbl_delayed_work_init(&s_forward_retry_work, prv_forward_retry_fn);
+    s_forward_retry_ready = true;
+  }
+  const uint16_t delay_s = s_forward_retry_delays_s[s_forward_retries];
+  if (s_forward_retries + 1U < PBL_ARRAY_SIZE(s_forward_retry_delays_s)) {
+    s_forward_retries++;
+  }
+  s_forward_retry_generation = s_forward_generation;
+  pbl_delayed_work_reschedule(&pbl_sys_workq_high, &s_forward_retry_work,
+                              PBL_MSEC((uint32_t)delay_s * 1000U));
+}
+#endif
+
 static void prv_forward_event_main_cb(void *data) {
   ForwardEvent *event = data;
 
@@ -1245,6 +1302,16 @@ static void prv_forward_event_main_cb(void *data) {
     case ForwardEventDiscovered:
       // Found again elsewhere, or gone: what there was is of no use.
       prv_forward_invalidate(event->instance);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+      if (event->instance == 0) {
+        if (event->status == 0) {
+          s_forward_retries = 0;
+          prv_forward_retry_cancel();
+        } else {
+          prv_forward_retry_later();
+        }
+      }
+#endif
       if (event->status == 0) {
         pbl_pp_gatt_handle_service_discovered(event->instance);
         // An app of the phone may host one more.
@@ -1347,6 +1414,9 @@ static void prv_forward_discover(uint8_t instance) {
 
 static void prv_forward_stop(void) {
   ++s_forward_generation;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_forward_retry_cancel();
+#endif
   prv_forward_init();
   for (int i = 0; i < FORWARD_SERVICES_MAX; i++) {
     pbl_bt_gattc_service_stop(&s_forward_services[i]);
@@ -1357,6 +1427,9 @@ void pbl_pp_gatt_discover(uint16_t conn_handle) {
   PBL_ASSERTN(pbl_pp_main_is_current());
   prv_forward_stop();
   s_forward_conn_handle = conn_handle;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  s_forward_retries = 0;
+#endif
   prv_forward_discover(0);
 }
 

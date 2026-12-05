@@ -16,6 +16,7 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
+#include <pbl/util/misc.h>
 #include <pbl/util/size.h>
 #include <pbl/util/testing.h>
 #include <pbl/util/units.h>
@@ -88,6 +89,10 @@ static const struct pbl_bt_ancs_attr_req s_app_attr_reqs[ANCS_APP_ATTR_COUNT] = 
    ANCS_MESSAGE_MAX_LENGTH + ANCS_DATE_LENGTH)
 
 PBL_BT_ANCS_CLIENT_DEFINE(s_client, RESPONSE_MAX_LENGTH);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! The second iOS device's, next to the phone's
+PBL_BT_ANCS_CLIENT_DEFINE(s_secondary_client, RESPONSE_MAX_LENGTH);
+#endif
 
 // The client calls back on the host task; the session runs on KernelMain.
 
@@ -103,6 +108,9 @@ typedef enum {
 typedef struct {
   ClientEventType type;
   uint32_t session;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  bool secondary;
+#endif
   int status;
   uint32_t uid;
   enum pbl_bt_ancs_source source;
@@ -148,9 +156,68 @@ typedef struct ANCSClient {
   uint8_t consecutive_busy_alive_checks;
   // Consecutive alive checks whose Control Point write iOS rejected.
   uint8_t consecutive_rejected_alive_checks;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  //! The second device's post-connection window; the phone's is s_connected_ticks.
+  uint64_t connected_ticks;
+  bool connected_ticks_valid;
+#endif
 } ANCSClient;
 
 static ANCSClient *s_ancs_client;
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+/*
+ * One client per iOS device. s_ancs_client is the one worked on: the entry points select one
+ * and restore the phone's before returning, so the code below is unchanged.
+ */
+static ANCSClient *s_phone_ancs_client;
+static ANCSClient *s_secondary_ancs_client;
+
+static void prv_select_client(ANCSClient *client) {
+  s_ancs_client = client;
+}
+
+static void prv_restore_phone_client(void) {
+  s_ancs_client = s_phone_ancs_client;
+}
+
+static bool prv_is_secondary_client(void) {
+  return s_ancs_client != nullptr && s_ancs_client == s_secondary_ancs_client;
+}
+
+//! Selects the client a timer or callback was armed for, if it still exists.
+static bool prv_select_live_client(ANCSClient *client) {
+  if (client == nullptr || (client != s_phone_ancs_client && client != s_secondary_ancs_client)) {
+    return false;
+  }
+  prv_select_client(client);
+  return true;
+}
+
+static struct pbl_bt_ancs_client *prv_proto(void) {
+  return prv_is_secondary_client() ? &s_secondary_client : &s_client;
+}
+
+//! The second device's notifications carry this flag, so their UIDs differ from the phone's
+static struct pbl_bt_ancs_notif prv_external_notif(const struct pbl_bt_ancs_notif *notif) {
+  struct pbl_bt_ancs_notif external = *notif;
+  if (prv_is_secondary_client()) {
+    external.uid |= ANCS_SECONDARY_UID_FLAG;
+  }
+  return external;
+}
+
+static void prv_put_removed(const struct pbl_bt_ancs_notif *notif) {
+  const struct pbl_bt_ancs_notif external = prv_external_notif(notif);
+  ancs_notifications_handle_notification_removed(&external);
+}
+
+#define ANCS_PROTO prv_proto()
+#define ANCS_CALLBACK_DATA ((void *)s_ancs_client)
+#else
+#define ANCS_PROTO (&s_client)
+#define ANCS_CALLBACK_DATA (nullptr)
+#endif
 
 // -----------------------------------------------------------------------------
 // State Machine
@@ -346,20 +413,29 @@ PBL_T_STATIC bool prv_queue_contains_uid(uint32_t uid) {
 
 static void prv_reset_and_idle(void) {
   prv_op_timeout_stop();
-  pbl_bt_ancs_client_cancel(&s_client);
+  pbl_bt_ancs_client_cancel(ANCS_PROTO);
   prv_set_state(ANCSClientStateIdle);
   prv_release_attributes();
   // Back to Idle: not wedged.
   s_ancs_client->consecutive_busy_alive_checks = 0;
 }
 
-static void prv_reset_and_retry(void *unused) {
+static void prv_reset_and_retry(void *data) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (!prv_select_live_client(data)) {
+    return;
+  }
+#else
   if (s_ancs_client == nullptr) {
     return;
   }
+#endif
 
   prv_release_attributes();
   prv_notif_queue_next();
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_restore_phone_client();
+#endif
 }
 
 static void prv_reset_and_next(void) {
@@ -386,20 +462,34 @@ static void prv_reset_due_to_bt_error(void) {
 //
 // Drops the queue head if its Control Point response never arrives.
 
-static void prv_op_timeout_launcher_task_cb(void *unused) {
+static void prv_op_timeout_launcher_task_cb(void *data) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (!prv_select_live_client(data)) {
+    return;
+  }
+#else
   if (!s_ancs_client) {
     return;
   }
+#endif
   prv_op_timeout_stop();
   PBL_LOG_WRN("ANCS op timed out (state=%d, uid=%" PRIu32 "); dropping stuck head",
               s_ancs_client->state, s_ancs_client->queue ? s_ancs_client->queue->uid : 0);
   // Drop the wedged head so the queue keeps draining.
   prv_reset_and_next();
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_restore_phone_client();
+#endif
 }
 
 static void prv_op_timeout_fn(struct pbl_work *work) {
   // Hop to KernelMain; ANCS state is single-threaded there.
-  launcher_task_add_callback(prv_op_timeout_launcher_task_cb, nullptr);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  void *data = PBL_CONTAINER_OF(work, ANCSClient, op_timeout_work.work);
+#else
+  void *data = nullptr;
+#endif
+  launcher_task_add_callback(prv_op_timeout_launcher_task_cb, data);
 }
 
 static void prv_op_timeout_stop(void) {
@@ -448,6 +538,12 @@ static void prv_is_ancs_alive_response_timeout_fn(struct pbl_work *work);
 static bool s_cp_rejected_warning_shown;
 
 static void prv_handle_alive_check_rejected(int error) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (prv_is_secondary_client()) {
+    PBL_LOG_WRN("Second device rejected the ANCS alive check (error=%d)", error);
+    return;
+  }
+#endif
   if (++s_ancs_client->consecutive_rejected_alive_checks <
       ANCS_REJECTED_ALIVE_CHECKS_BEFORE_WARNING) {
     return;
@@ -509,9 +605,9 @@ static void prv_resubscribe_to_ancs(void) {
   // iOS may have silently dropped its subscription state (e.g. during a PPoGATT reset): write
   // the CCCDs again, off first.
   for (int source = PBL_BT_ANCS_SOURCE_DATA; source >= PBL_BT_ANCS_SOURCE_NOTIFICATION; --source) {
-    (void)pbl_bt_ancs_client_subscribe(&s_client, source, false);
+    (void)pbl_bt_ancs_client_subscribe(ANCS_PROTO, source, false);
 
-    const int rc = pbl_bt_ancs_client_subscribe(&s_client, source, true);
+    const int rc = pbl_bt_ancs_client_subscribe(ANCS_PROTO, source, true);
     if (rc != 0) {
       PBL_LOG_ERR("Failed to resubscribe to ANCS source %d: %d", source, rc);
     }
@@ -519,9 +615,15 @@ static void prv_resubscribe_to_ancs(void) {
 }
 
 static void prv_is_ancs_alive_response_timeout_launcher_task_cb(void *data) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (!prv_select_live_client(data)) {
+    return;
+  }
+#else
   if (!s_ancs_client) {
     return;
   }
+#endif
 
   prv_reset_due_to_bt_error();
 
@@ -541,12 +643,20 @@ static void prv_is_ancs_alive_response_timeout_launcher_task_cb(void *data) {
   // stays connected but silent until reboot. The call is idempotent --
   // prv_ancs_is_alive_start_tracking() cancels and reschedules.
   prv_ancs_is_alive_schedule_next_check();
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_restore_phone_client();
+#endif
 }
 
 static void prv_is_ancs_alive_response_timeout_fn(struct pbl_work *work) {
   PBL_LOG_DBG("ANCS isn't alive");
 
-  launcher_task_add_callback(prv_is_ancs_alive_response_timeout_launcher_task_cb, nullptr);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  void *data = PBL_CONTAINER_OF(work, ANCSClient, is_alive_response_work.work);
+#else
+  void *data = nullptr;
+#endif
+  launcher_task_add_callback(prv_is_ancs_alive_response_timeout_launcher_task_cb, data);
 }
 
 static void prv_ancs_is_alive(void) {
@@ -584,15 +694,22 @@ PBL_T_STATIC void prv_check_ancs_alive(void) {
 
     prv_set_state(ANCSClientStateAliveCheck);
     //! Asks for a notification that does not exist: ANCS answers that the parameter is invalid.
-    (void)pbl_bt_ancs_client_get_notif_attrs(&s_client, INVALID_NOTIFICATION_UID, nullptr, 0);
+    (void)pbl_bt_ancs_client_get_notif_attrs(ANCS_PROTO, INVALID_NOTIFICATION_UID, nullptr, 0);
     prv_ancs_is_alive_start_response_wait_timer();
   }
 }
 
 PBL_T_STATIC void prv_is_ancs_alive_launcher_task_cb(void *data) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // Unit tests call this with no data: the phone's
+  if (!prv_select_live_client(data != nullptr ? data : s_phone_ancs_client)) {
+    return;
+  }
+#else
   if (!s_ancs_client) {
     return;
   }
+#endif
   if (s_ancs_client->state == ANCSClientStateIdle) {
     s_ancs_client->consecutive_busy_alive_checks = 0;
     prv_check_ancs_alive();
@@ -608,10 +725,18 @@ PBL_T_STATIC void prv_is_ancs_alive_launcher_task_cb(void *data) {
     // Legitimately processing; defer this round's probe.
     s_ancs_client->alive_check_pending = true;
   }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_restore_phone_client();
+#endif
 }
 
 static void prv_is_ancs_alive_fn(struct pbl_work *work) {
-  launcher_task_add_callback(prv_is_ancs_alive_launcher_task_cb, nullptr);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  void *data = PBL_CONTAINER_OF(work, ANCSClient, is_alive_work.work);
+#else
+  void *data = nullptr;
+#endif
+  launcher_task_add_callback(prv_is_ancs_alive_launcher_task_cb, data);
 }
 
 // -----------------------------------------------------------------------------
@@ -625,11 +750,24 @@ static bool s_session_active = false;
 static bool s_had_session = false;
 
 static void prv_start_post_connection_ignore_window(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (prv_is_secondary_client()) {
+    s_ancs_client->connected_ticks = pbl_uptime_ticks();
+    s_ancs_client->connected_ticks_valid = true;
+    return;
+  }
+#endif
   s_connected_ticks = pbl_uptime_ticks();
   s_connected_ticks_valid = true;
 }
 
 static bool prv_just_connected(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (prv_is_secondary_client()) {
+    return s_ancs_client->connected_ticks_valid &&
+           (pbl_uptime_ticks() - s_ancs_client->connected_ticks) < POST_CONNECTION_IGNORE_TICKS;
+  }
+#endif
   return s_connected_ticks_valid &&
          (pbl_uptime_ticks() - s_connected_ticks) < POST_CONNECTION_IGNORE_TICKS;
 }
@@ -643,8 +781,14 @@ static void prv_release_attributes(void) {
 }
 
 static void prv_put_ancs_message(const struct pbl_bt_ancs_attr *const *app_attrs) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  const struct pbl_bt_ancs_notif notif = prv_external_notif(&s_ancs_client->queue->notif);
+  ancs_notifications_handle_message(&notif, s_ancs_client->queue->recovered,
+                                    s_ancs_client->notif_attrs->attrs, app_attrs);
+#else
   ancs_notifications_handle_message(&s_ancs_client->queue->notif, s_ancs_client->queue->recovered,
                                     s_ancs_client->notif_attrs->attrs, app_attrs);
+#endif
 }
 
 //! Whether the service answered that a request made no sense, e.g. for a notification that is
@@ -696,7 +840,7 @@ static void prv_get_app_attributes(const struct pbl_bt_ancs_attr *app_id) {
   prv_set_state(ANCSClientStateRequestedApp);
   prv_op_timeout_start();
 
-  const int rc = pbl_bt_ancs_client_get_app_attrs(&s_client, app_id->value, app_id->len,
+  const int rc = pbl_bt_ancs_client_get_app_attrs(ANCS_PROTO, app_id->value, app_id->len,
                                                   s_app_attr_reqs, PBL_ARRAY_SIZE(s_app_attr_reqs));
   if (rc != 0) {
     PBL_LOG_WRN("Failed to fetch app attributes for notification");
@@ -716,7 +860,7 @@ static void prv_get_notification_attributes(uint32_t uid) {
   // Arm before the request so completion/failure can cancel it.
   prv_op_timeout_start();
 
-  const int rc = pbl_bt_ancs_client_get_notif_attrs(&s_client, uid, s_notif_attr_reqs,
+  const int rc = pbl_bt_ancs_client_get_notif_attrs(ANCS_PROTO, uid, s_notif_attr_reqs,
                                                     PBL_ARRAY_SIZE(s_notif_attr_reqs));
   if (rc != 0) {
     PBL_LOG_DBG("Control point write error: %d", rc);
@@ -726,7 +870,7 @@ static void prv_get_notification_attributes(uint32_t uid) {
       // Waiting on the retry timer, not a response.
       prv_op_timeout_stop();
       prv_set_state(ANCSClientStateRetrying);
-      evented_timer_register(ANCS_RETRY_TIME_MS, false, prv_reset_and_retry, nullptr);
+      evented_timer_register(ANCS_RETRY_TIME_MS, false, prv_reset_and_retry, ANCS_CALLBACK_DATA);
     }
   }
 }
@@ -787,6 +931,14 @@ static bool prv_handle_notif_attrs(ClientEvent *event) {
 // Subscriptions and the Notification Source
 
 static void prv_put_ancs_disconnected_event(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (prv_is_secondary_client()) {
+    // The phone's session and the system's ANCS state are not the second device's
+    ancs_notifications_forget_session(true);
+    return;
+  }
+  ancs_notifications_forget_session(false);
+#endif
   if (s_session_active) {
     s_session_active = false;
     s_had_session = true;
@@ -806,7 +958,13 @@ static void prv_handle_subscribed(enum pbl_bt_ancs_source source, int error) {
     if (source == PBL_BT_ANCS_SOURCE_DATA) {
       prv_ancs_is_alive_start_tracking();
       prv_start_post_connection_ignore_window();
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+      if (!prv_is_secondary_client()) {
+        s_session_active = true;
+      }
+#else
       s_session_active = true;
+#endif
     }
   } else {
     PBL_LOG_ERR("Failed to subscribe source: %u (error=%d)", source, error);
@@ -831,7 +989,7 @@ static void prv_handle_service_discovered(void) {
   // Subscribe to the Data Source, then to the Notification Source. Reject the service
   // if subscribing fails instead of asserting.
   for (int source = PBL_BT_ANCS_SOURCE_DATA; source >= PBL_BT_ANCS_SOURCE_NOTIFICATION; --source) {
-    const int rc = pbl_bt_ancs_client_subscribe(&s_client, source, true);
+    const int rc = pbl_bt_ancs_client_subscribe(ANCS_PROTO, source, true);
     if (rc != 0) {
       PBL_LOG_WRN("Failed to subscribe ANCS source %d (err=%d), ignoring service", source, rc);
       prv_invalidate_all_references();
@@ -861,7 +1019,12 @@ static void prv_handle_notification(const struct pbl_bt_ancs_notif *notif) {
       // we got in the past 2 hours. To get past this ignore notifications for the first couple
       // seconds after connecting
       if (prv_just_connected() && (notif->flags & PBL_BT_ANCS_FLAG_PRE_EXISTING)) {
-        if (s_had_session) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+        const bool had_session = s_had_session && !prv_is_secondary_client();
+#else
+        const bool had_session = s_had_session;
+#endif
+        if (had_session) {
           PBL_LOG_DBG("PreExisting ANCS notification after reconnecting");
           prv_notif_queue_push_attr_request(notif, true);
         } else {
@@ -879,7 +1042,11 @@ static void prv_handle_notification(const struct pbl_bt_ancs_notif *notif) {
       break;
     case PBL_BT_ANCS_EVENT_REMOVED:
       PBL_LOG_DBG("Removed ANCS notification");
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+      prv_put_removed(notif);
+#else
       ancs_notifications_handle_notification_removed(notif);
+#endif
       break;
   }
 }
@@ -906,7 +1073,7 @@ static void prv_perform_action(uint32_t notification_uid, enum pbl_bt_ancs_actio
   PBL_LOG_DBG("Taking action <%u> upon UID: %" PRIu32, action, notification_uid);
 
   prv_op_timeout_start();
-  if (pbl_bt_ancs_client_perform_action(&s_client, notification_uid, action) != 0) {
+  if (pbl_bt_ancs_client_perform_action(ANCS_PROTO, notification_uid, action) != 0) {
     prv_reset_and_next();
   }
 }
@@ -917,6 +1084,20 @@ typedef struct {
 } PerformActionData;
 
 static void prv_serialize_action(const PerformActionData *action) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (action->notification_uid & ANCS_SECONDARY_UID_FLAG) {
+    if (!s_secondary_ancs_client) {
+      PBL_LOG_WRN("Second device is not connected");
+      return;
+    }
+    prv_select_client(s_secondary_ancs_client);
+    prv_notif_queue_push_action(action->notification_uid & ~ANCS_SECONDARY_UID_FLAG,
+                                action->action_id);
+    prv_restore_phone_client();
+    return;
+  }
+  prv_restore_phone_client();
+#endif
   if (!s_ancs_client) {
     PBL_LOG_ERR("No ANCS client");
     return;
@@ -955,6 +1136,9 @@ void ancs_perform_action(uint32_t notification_uid, uint8_t action_id) {
 
 //! Tells the events of a session that ended from those of the current one.
 static uint32_t s_session;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+static uint32_t s_secondary_session;
+#endif
 static atomic_uint s_num_client_events;
 
 static void prv_client_event_kernel_main_cb(void *data) {
@@ -963,7 +1147,16 @@ static void prv_client_event_kernel_main_cb(void *data) {
 
   atomic_fetch_sub(&s_num_client_events, 1);
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (event->secondary) {
+    prv_select_client(event->session == s_secondary_session ? s_secondary_ancs_client : nullptr);
+  } else {
+    prv_select_client(event->session == s_session ? s_phone_ancs_client : nullptr);
+  }
+  if (s_ancs_client) {
+#else
   if (s_ancs_client && event->session == s_session) {
+#endif
     switch (event->type) {
       case ClientEventDiscovered:
         // The service moved or went, if it was found before.
@@ -996,13 +1189,17 @@ static void prv_client_event_kernel_main_cb(void *data) {
     }
   }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_restore_phone_client();
+#endif
+
   if (!kept) {
     pbl_free(event);
   }
 }
 
 //! Puts an event with copies of the attributes that came with it, if any.
-static void prv_put_client_event(const ClientEvent *template,
+static void prv_put_client_event(struct pbl_bt_ancs_client *client, const ClientEvent *template,
                                  const struct pbl_bt_ancs_attr *const *attrs, uint8_t num_attrs) {
   if (atomic_fetch_add(&s_num_client_events, 1) >= CLIENT_EVENTS_MAX &&
       template->type == ClientEventNotification) {
@@ -1026,7 +1223,13 @@ static void prv_put_client_event(const ClientEvent *template,
     return;
   }
   *event = *template;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  event->secondary = (client == &s_secondary_client);
+  event->session = event->secondary ? s_secondary_session : s_session;
+#else
+  (void)client;
   event->session = s_session;
+#endif
 
   uint8_t *data = event->data;
   for (uint8_t i = 0; attrs != nullptr && i < num_attrs; i++) {
@@ -1042,40 +1245,41 @@ static void prv_put_client_event(const ClientEvent *template,
 }
 
 static void prv_client_discovered(struct pbl_bt_ancs_client *client, int status) {
-  prv_put_client_event(&(ClientEvent){.type = ClientEventDiscovered, .status = status}, nullptr, 0);
+  prv_put_client_event(client, &(ClientEvent){.type = ClientEventDiscovered, .status = status}, nullptr, 0);
 }
 
 static void prv_client_subscribed(struct pbl_bt_ancs_client *client, enum pbl_bt_ancs_source source,
                                   bool enable, int status) {
   if (enable) {
     prv_put_client_event(
-        &(ClientEvent){.type = ClientEventSubscribed, .source = source, .status = status}, nullptr,
+        client, &(ClientEvent){.type = ClientEventSubscribed, .source = source, .status = status}, nullptr,
         0);
   }
 }
 
 static void prv_client_notification(struct pbl_bt_ancs_client *client,
                                     const struct pbl_bt_ancs_notif *notif) {
-  prv_put_client_event(&(ClientEvent){.type = ClientEventNotification, .notif = *notif}, nullptr,
+  prv_put_client_event(client, &(ClientEvent){.type = ClientEventNotification, .notif = *notif}, nullptr,
                        0);
 }
 
 static void prv_client_notif_attrs(struct pbl_bt_ancs_client *client, int status, uint32_t uid,
                                    const struct pbl_bt_ancs_attr *const *attrs, uint8_t num_attrs) {
-  prv_put_client_event(&(ClientEvent){.type = ClientEventNotifAttrs, .status = status, .uid = uid},
+  prv_put_client_event(client, &(ClientEvent){.type = ClientEventNotifAttrs, .status = status, .uid = uid},
                        attrs, num_attrs);
 }
 
 static void prv_client_app_attrs(struct pbl_bt_ancs_client *client, int status,
                                  const struct pbl_bt_ancs_attr *const *attrs, uint8_t num_attrs) {
-  prv_put_client_event(&(ClientEvent){.type = ClientEventAppAttrs, .status = status}, attrs,
+  prv_put_client_event(client, &(ClientEvent){.type = ClientEventAppAttrs, .status = status}, attrs,
                        num_attrs);
 }
 
 static void prv_client_action_performed(struct pbl_bt_ancs_client *client, int status,
                                         uint32_t uid) {
   prv_put_client_event(
-      &(ClientEvent){.type = ClientEventActionPerformed, .status = status, .uid = uid}, nullptr, 0);
+      client, &(ClientEvent){.type = ClientEventActionPerformed, .status = status, .uid = uid},
+      nullptr, 0);
 }
 
 static const struct pbl_bt_ancs_client_cb s_client_cb = {
@@ -1088,8 +1292,16 @@ static const struct pbl_bt_ancs_client_cb s_client_cb = {
 };
 
 static void prv_client_start(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (prv_is_secondary_client()) {
+    ++s_secondary_session;
+  } else {
+    ++s_session;
+  }
+#else
   ++s_session;
-  const int rc = pbl_bt_ancs_client_start(&s_client, s_ancs_client->conn_handle, &s_client_cb);
+#endif
+  const int rc = pbl_bt_ancs_client_start(ANCS_PROTO, s_ancs_client->conn_handle, &s_client_cb);
   if (rc != 0) {
     PBL_LOG_ERR("Could not look for ANCS (%d)", rc);
   }
@@ -1102,37 +1314,113 @@ void ancs_handle_services_changed(void) {
 
   // The session goes on if the service is still where it was: subscribing again would have
   // the phone tell of every notification it has.
-  const int rc = pbl_bt_ancs_client_rediscover(&s_client);
+  const int rc = pbl_bt_ancs_client_rediscover(ANCS_PROTO);
   if (rc != 0) {
     PBL_LOG_ERR("Could not look for ANCS again (%d)", rc);
   }
 }
 
+static ANCSClient *prv_client_alloc(uint16_t conn_handle) {
+  ANCSClient *client = (ANCSClient *)pbl_zalloc_check(sizeof(ANCSClient));
+  client->conn_handle = conn_handle;
+  pbl_wallclock_work_init(&client->is_alive_work, prv_is_ancs_alive_fn);
+  pbl_wallclock_work_init(&client->is_alive_response_work, prv_is_ancs_alive_response_timeout_fn);
+  pbl_wallclock_work_init(&client->op_timeout_work, prv_op_timeout_fn);
+  return client;
+}
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+// The app name cache is shared by both clients.
+static void prv_app_name_storage_ref(void) {
+  if (!s_phone_ancs_client && !s_secondary_ancs_client) {
+    ancs_app_name_storage_init();
+  }
+}
+
+static void prv_app_name_storage_unref(void) {
+  if (!s_phone_ancs_client && !s_secondary_ancs_client) {
+    ancs_app_name_storage_deinit();
+  }
+}
+#endif
+
 void ancs_create(uint16_t conn_handle) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_restore_phone_client();
   PBL_ASSERTN(s_ancs_client == nullptr);
-  s_ancs_client = (ANCSClient *)pbl_zalloc_check(sizeof(ANCSClient));
-  s_ancs_client->conn_handle = conn_handle;
-  pbl_wallclock_work_init(&s_ancs_client->is_alive_work, prv_is_ancs_alive_fn);
-  pbl_wallclock_work_init(&s_ancs_client->is_alive_response_work,
-                          prv_is_ancs_alive_response_timeout_fn);
-  pbl_wallclock_work_init(&s_ancs_client->op_timeout_work, prv_op_timeout_fn);
+  prv_app_name_storage_ref();
+  s_phone_ancs_client = prv_client_alloc(conn_handle);
+  s_ancs_client = s_phone_ancs_client;
+#else
+  PBL_ASSERTN(s_ancs_client == nullptr);
+  s_ancs_client = prv_client_alloc(conn_handle);
   ancs_app_name_storage_init();
+#endif
   prv_client_start();
 }
 
+//! Stops the selected client; the caller frees it.
+static void prv_client_stop(void) {
+  pbl_bt_ancs_client_stop(ANCS_PROTO);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (prv_is_secondary_client()) {
+    ++s_secondary_session;
+  } else {
+    ++s_session;
+  }
+#else
+  ++s_session;
+#endif
+  prv_ancs_is_alive_stop_timer();
+  prv_op_timeout_stop();
+}
+
 void ancs_destroy(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_restore_phone_client();
+#endif
   if (!s_ancs_client) {
     return;
   }
-  pbl_bt_ancs_client_stop(&s_client);
-  ++s_session;
-  prv_ancs_is_alive_stop_timer();
-  prv_op_timeout_stop();
+  prv_client_stop();
 
+#if !defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
   ancs_app_name_storage_deinit();
+#endif
 
   prv_reset_and_flush();
   pbl_free(s_ancs_client);
   s_ancs_client = nullptr;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  s_phone_ancs_client = nullptr;
+  prv_app_name_storage_unref();
+#endif
   prv_put_ancs_disconnected_event();
 }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+void ancs_secondary_create(uint16_t conn_handle) {
+  if (s_secondary_ancs_client) {
+    return;
+  }
+  prv_app_name_storage_ref();
+  s_secondary_ancs_client = prv_client_alloc(conn_handle);
+  prv_select_client(s_secondary_ancs_client);
+  prv_client_start();
+  prv_restore_phone_client();
+}
+
+void ancs_secondary_destroy(void) {
+  if (!s_secondary_ancs_client) {
+    return;
+  }
+  prv_select_client(s_secondary_ancs_client);
+  prv_client_stop();
+  prv_reset_and_flush();
+  prv_put_ancs_disconnected_event();
+  pbl_free(s_secondary_ancs_client);
+  s_secondary_ancs_client = nullptr;
+  prv_restore_phone_client();
+  prv_app_name_storage_unref();
+}
+#endif

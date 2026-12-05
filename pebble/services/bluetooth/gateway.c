@@ -118,6 +118,30 @@ void bt_gateway_disconnected(void) {
   launcher_task_add_callback(prv_disconnected_kernel_main_cb, nullptr);
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+// The second device only shows its notifications: no app session, music or service changes.
+static void prv_secondary_connected_kernel_main_cb(void *data) {
+#if defined(CONFIG_BT_ANCS_CLIENT)
+  ancs_secondary_create((uint16_t)(uintptr_t)data);
+#endif
+}
+
+static void prv_secondary_disconnected_kernel_main_cb(void *data) {
+#if defined(CONFIG_BT_ANCS_CLIENT)
+  ancs_secondary_destroy();
+#endif
+}
+
+void bt_gateway_secondary_connected(uint16_t conn_handle) {
+  launcher_task_add_callback(prv_secondary_connected_kernel_main_cb,
+                             (void *)(uintptr_t)conn_handle);
+}
+
+void bt_gateway_secondary_disconnected(void) {
+  launcher_task_add_callback(prv_secondary_disconnected_kernel_main_cb, nullptr);
+}
+#endif
+
 // -------------------------------------------------------------------------------------------------
 void bt_gateway_init(void) {
 #if defined(CONFIG_PP_TRANSPORT_GATT)

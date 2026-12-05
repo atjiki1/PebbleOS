@@ -55,7 +55,12 @@ config NIMBLE_BLE_GATT_MAX_PROCS
 # The firmware keeps one bonding: room for a second lets a new phone pair
 # before the old bonding goes. Each bonding has a few subscriptions.
 config NIMBLE_BLE_STORE_MAX_BONDS
+    default 3 if BT_MULTI_LINK_EXPERIMENT
     default 2
+
+# The multi-link experiment keeps a phone and a second iOS device connected.
+config NIMBLE_BLE_MAX_CONNECTIONS
+    default 2 if BT_MULTI_LINK_EXPERIMENT
 
 config NIMBLE_BLE_STORE_MAX_CCCDS
     default 16
