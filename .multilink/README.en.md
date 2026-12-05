@@ -151,6 +151,10 @@ To regenerate the patches (leaving out the CI commits):
 - A sleeping iPad can take a few minutes to reconnect. Opening Settings → Bluetooth on the iPad
   connects it right away.
 - Installing firmware clears all stored notifications.
+- After a firmware update the iPad may not reconnect on its own: tap the watch in the iPad's
+  Settings → Bluetooth once. During the update the watch briefly runs its recovery firmware,
+  which only knows the phone's bonding and turns the iPad away; iOS then stops reconnecting.
+  Restarts and airplane mode do not have this problem.
 - v4.48.0 stores bondings differently: after updating from v4.47 or earlier, pair the second
   device again (forget the watch on the iPad first).
 - Notifications received before the watch restarted stay on the watch even when removed on the
