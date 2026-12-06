@@ -134,14 +134,16 @@ the tag is removed from `.multilink/HOLD` and the release is built.
 | 0016 | List the phone above the second device in the Bluetooth menu |
 | 0017 | Keep the Bluetooth menu's pairing hint within the screen |
 | 0018 | Store the second device's name next to its bonding |
+| 0019 | Look for the Pebble app's service again while it is missing, e.g. after the phone's Bluetooth restarts |
+| 0020 | Log when reconnection advertising turns on or off, and whether it solicits ANCS |
 
-The code lives in the `ml-v448` branch: these patches on top of v4.48.0, plus the test build
+The code lives in the `ml-v448` branch: these patches on top of v4.48.1, plus the test build
 workflow. The branches `multi-link-experiment` and `ml-grouping` hold the patches for v4.47
 and earlier, from before the Bluetooth stack was rewritten.
 
 To regenerate the patches (leaving out the CI commits):
 
-    git format-patch v4.48.0..ml-v448 -o .multilink/patches  # then drop the "ci:" patches
+    git format-patch v4.48.1..ml-v448 -o .multilink/patches  # then drop the "ci:" patches
 
 ## 7. Known limitations
 

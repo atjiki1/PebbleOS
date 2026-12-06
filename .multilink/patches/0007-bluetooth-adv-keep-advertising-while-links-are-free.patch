@@ -1,7 +1,7 @@
-From 86163182257c21977686f85555ff9de1360927cb Mon Sep 17 00:00:00 2001
+From 103a42bce263406ec51b56c7b457cdb7bb37dac3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 11:37:30 +0900
-Subject: [PATCH 07/18] bluetooth/adv: keep advertising while links are free
+Subject: [PATCH 07/20] bluetooth/adv: keep advertising while links are free
 
 With max_connections above 1, advertising goes on until that many links are up, so a
 second device can connect next to the phone.

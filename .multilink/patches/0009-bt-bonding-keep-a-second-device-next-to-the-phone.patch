@@ -1,7 +1,7 @@
-From 2b3c4831588388568657e38b901995e250d06056 Mon Sep 17 00:00:00 2001
+From 934acd14b026cfc0ff4bc4ba59c214ba98f9bd2f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 11:37:30 +0900
-Subject: [PATCH 09/18] bt/bonding: keep a second device next to the phone
+Subject: [PATCH 09/20] bt/bonding: keep a second device next to the phone
 
 Under the multi-link experiment the phone's bonding, the one in the PRF store, stays
 when another device bonds; a new second device replaces the one before. The controller

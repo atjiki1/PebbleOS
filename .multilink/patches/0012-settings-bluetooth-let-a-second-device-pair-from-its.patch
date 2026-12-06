@@ -1,7 +1,7 @@
-From 1e174ae06b2393dd40aac5309f66619deb659541 Mon Sep 17 00:00:00 2001
+From 1cd75795c6014f14ecf6347bb4bf85be41662990 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 12:20:13 +0900
-Subject: [PATCH 12/18] settings/bluetooth: let a second device pair from its
+Subject: [PATCH 12/20] settings/bluetooth: let a second device pair from its
  settings
 
 While the Bluetooth menu is open with only the phone paired, the watch is pairable

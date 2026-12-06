@@ -1,0 +1,31 @@
+From e054e5520a87ec2884769362dba776fd9831ff26 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 00:14:27 +0900
+Subject: [PATCH 20/20] bt/advertising: log when reconnection advertising
+ changes
+
+Whether the watch was advertising, and soliciting ANCS, while the second device stayed
+away was not in the logs.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/services/bluetooth/advertising.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/pebble/services/bluetooth/advertising.c b/pebble/services/bluetooth/advertising.c
+index b10d7755..839cdd9c 100644
+--- a/pebble/services/bluetooth/advertising.c
++++ b/pebble/services/bluetooth/advertising.c
+@@ -265,6 +265,8 @@ void bt_advertising_refresh_reconnectable(void) {
+   }
+   s_reconnect_on = on;
+   s_reconnect_solicits = solicits;
++  PBL_LOG_INFO("Reconnection advertising: %s%s", on ? "on" : "off",
++               solicits ? ", soliciting ANCS" : "");
+   if (on) {
+     // Aired again with the payload that fits
+     pbl_bt_adv_enable(&s_reconnect, RECONNECT_SHORT_S);
+-- 
+2.43.0
+

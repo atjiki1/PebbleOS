@@ -1,7 +1,7 @@
-From 2960dd9363460aa8fee45c59555dd4b328adde4c Mon Sep 17 00:00:00 2001
+From 78d17a59e38cac39cb759a99a727744b9db73016 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 11:37:30 +0900
-Subject: [PATCH 10/18] bt/link: track the second device's link
+Subject: [PATCH 10/20] bt/link: track the second device's link
 
 The phone's link stays the gateway; the second device's gets its own handle and
 hooks for its clients. Reconnection adverts air only while a bonded peer is away.

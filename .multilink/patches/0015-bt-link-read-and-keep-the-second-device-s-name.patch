@@ -1,7 +1,7 @@
-From d8627ce632c854b50b5355cd7ca9a66499a0e881 Mon Sep 17 00:00:00 2001
+From da623daacda1766526fda5d5c56c70a56b9fa7a1 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 14:28:19 +0900
-Subject: [PATCH 15/18] bt/link: read and keep the second device's name
+Subject: [PATCH 15/20] bt/link: read and keep the second device's name
 
 Only the phone's name was read, so the second device showed as untitled in the
 Bluetooth settings. Its name is now read when its link is up and stored with its

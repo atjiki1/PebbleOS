@@ -1,7 +1,7 @@
-From a205df8fb7542ade6e44f97468619345d742caf9 Mon Sep 17 00:00:00 2001
+From b4af46d63b590014cd88b176933c1dcd3c774736 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 15:26:34 +0900
-Subject: [PATCH 17/18] settings/bluetooth: keep the pairing hint within the
+Subject: [PATCH 17/20] settings/bluetooth: keep the pairing hint within the
  screen
 
 With only the phone paired, the hint for a second device made the last row taller

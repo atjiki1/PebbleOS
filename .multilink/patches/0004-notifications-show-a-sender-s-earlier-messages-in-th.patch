@@ -1,7 +1,7 @@
-From eeb5d8bb8704a1966589884f9bbcd50bc60c73a4 Mon Sep 17 00:00:00 2001
+From 682beb5fed90f8cbff08c4ec6568380219e68378 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 27 Nov 2026 11:53:50 +0900
-Subject: [PATCH 04/18] notifications: show a sender's earlier messages in the
+Subject: [PATCH 04/20] notifications: show a sender's earlier messages in the
  popup
 
 With the multi-link experiment, a new setting Popup by Sender (Never,

@@ -1,7 +1,7 @@
-From 466bf1c89f5a7ed1d47ce05ce4b826c31ab2739d Mon Sep 17 00:00:00 2001
+From 9991e95b4e41d8d6307963e22ebd44f77644727b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 10:21:24 +0900
-Subject: [PATCH 01/18] bt: add the multi-link experiment option
+Subject: [PATCH 01/20] bt: add the multi-link experiment option
 
 Off by default. The personal multi-link build turns it on; the changes
 that follow are under it.
