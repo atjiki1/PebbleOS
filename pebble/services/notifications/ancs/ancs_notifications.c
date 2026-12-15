@@ -18,6 +18,7 @@
 #include <pbl/bluetooth/gap.h>
 #include <pebble/services/bluetooth/bonding.h>
 #include <pebble/services/notifications/ancs/ancs.h>
+#include <kernel/event_loop.h>
 #endif
 #include <pebble/services/notifications/ancs/ancs_filtering.h>
 #include <pebble/services/notifications/ancs/ancs_item.h>
@@ -453,6 +454,106 @@ static void prv_session_remember_uid(uint32_t uid) {
   s_session_uid_next = (s_session_uid_next + 1) % SESSION_UID_COUNT;
 }
 
+// The phone's and the second device's copy of one notification: the watch keeps one.
+#define DUPLICATE_LINK_COUNT 8
+typedef struct {
+  Uuid id;
+  uint32_t other_uid;
+  bool used;
+} DuplicateLink;
+static DuplicateLink s_duplicate_links[DUPLICATE_LINK_COUNT];
+static uint8_t s_duplicate_link_next;
+
+static void prv_link_duplicate(const Uuid *id, uint32_t other_uid) {
+  s_duplicate_links[s_duplicate_link_next] = (DuplicateLink){
+    .id = *id,
+    .other_uid = other_uid,
+    .used = true,
+  };
+  s_duplicate_link_next = (s_duplicate_link_next + 1) % DUPLICATE_LINK_COUNT;
+}
+
+// Notifications the watch cleared on their device while keeping them: their removal is ignored.
+#define SELF_CLEARED_COUNT 32
+static uint32_t s_self_cleared[SELF_CLEARED_COUNT];
+static uint32_t s_self_cleared_used;
+static uint8_t s_self_cleared_next;
+
+static int prv_self_cleared_index(uint32_t uid) {
+  for (int i = 0; i < SELF_CLEARED_COUNT; i++) {
+    if ((s_self_cleared_used & (1UL << i)) && (s_self_cleared[i] == uid)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static void prv_remember_self_cleared(uint32_t uid) {
+  s_self_cleared[s_self_cleared_next] = uid;
+  s_self_cleared_used |= (1UL << s_self_cleared_next);
+  s_self_cleared_next = (s_self_cleared_next + 1) % SELF_CLEARED_COUNT;
+}
+
+static bool prv_take_self_cleared(uint32_t uid) {
+  const int index = prv_self_cleared_index(uid);
+  if (index < 0) {
+    return false;
+  }
+  s_self_cleared_used &= ~(1UL << index);
+  return true;
+}
+
+//! Clears a notification of the current connection from its device's notification centre.
+//! @param id If not null, the stored notification the UID must still stand for.
+static void prv_clear_on_device(uint32_t uid, const Uuid *id, bool keep_on_watch) {
+  if (!prv_session_has_uid(uid) || (keep_on_watch && prv_self_cleared_index(uid) >= 0)) {
+    return;
+  }
+  if (id) {
+    Uuid found;
+    if (!notification_storage_find_ancs_notification_id(uid, &found) || !uuid_equal(&found, id)) {
+      return;
+    }
+  }
+  if (keep_on_watch) {
+    prv_remember_self_cleared(uid);
+  }
+  PBL_LOG_DBG("Clearing ANCS notification on its device: %" PRIu32, uid);
+  ancs_perform_action(uid, PBL_BT_ANCS_ACTION_NEGATIVE);
+}
+
+typedef struct {
+  Uuid id;
+  uint32_t uid;
+  bool keep_on_watch;
+} ClearRequest;
+
+static void prv_clear_on_devices_cb(void *data) {
+  ClearRequest *request = data;
+  prv_clear_on_device(request->uid, &request->id, request->keep_on_watch);
+  for (int i = 0; i < DUPLICATE_LINK_COUNT; i++) {
+    DuplicateLink *link = &s_duplicate_links[i];
+    if (link->used && uuid_equal(&link->id, &request->id)) {
+      prv_clear_on_device(link->other_uid, nullptr, request->keep_on_watch);
+      link->used = false;
+    }
+  }
+  pbl_free(request);
+}
+
+void ancs_notifications_clear_on_devices(const TimelineItem *item, bool keep_on_watch) {
+  if (!item || !timeline_item_is_ancs_notif(item) || item->header.dismissed) {
+    return;
+  }
+  ClearRequest *request = pbl_malloc_check(sizeof(*request));
+  *request = (ClearRequest){
+    .id = item->header.id,
+    .uid = item->header.ancs_uid,
+    .keep_on_watch = keep_on_watch,
+  };
+  launcher_task_add_callback(prv_clear_on_devices_cb, request);
+}
+
 void ancs_notifications_forget_session(bool is_secondary) {
   for (unsigned int i = 0; i < SESSION_UID_COUNT; i++) {
     if (prv_session_uid_used(i) &&
@@ -517,6 +618,11 @@ void ancs_notifications_handle_message(const struct pbl_bt_ancs_notif *notif, bo
   if (duplicate) {
     if (is_secondary || !duplicate->has_id) {
       PBL_LOG_DBG("Dropping ANCS notification also posted by the other device: %" PRIu32, uid);
+      if (duplicate->has_id) {
+        // Cleared on its device with the copy that is kept
+        prv_session_remember_uid(uid);
+        prv_link_duplicate(&duplicate->id, uid);
+      }
       goto cleanup;
     }
     replace_id = duplicate->id;
@@ -580,6 +686,7 @@ void ancs_notifications_handle_message(const struct pbl_bt_ancs_notif *notif, bo
     TimelineItem existing = {};
     if (notification_storage_get(&replace_id, &existing)) {
       CommonTimelineItemHeader secondary_header = existing.header;
+      prv_link_duplicate(&replace_id, existing.header.ancs_uid);
       timeline_item_free_allocated_buffer(&existing);
       PBL_LOG_DBG("Phone's copy replaces the second device's: %" PRIu32, uid);
       prv_handle_ancs_update(notification, &secondary_header);
@@ -652,6 +759,10 @@ void ancs_notifications_handle_notification_removed(const struct pbl_bt_ancs_not
     if (notif->category == PBL_BT_ANCS_CATEGORY_INCOMING_CALL) {
       ancs_phone_call_handle_removed(ancs_uid);
     }
+    return;
+  }
+  if (prv_take_self_cleared(ancs_uid)) {
+    PBL_LOG_DBG("Removal after clearing on the device, kept: %" PRIu32, ancs_uid);
     return;
   }
 #endif
