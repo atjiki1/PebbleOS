@@ -23,7 +23,8 @@ static PBL_MUTEX_DEFINE(s_lock);
 static PBL_DELAYED_WORK_DEFINE(s_work, prv_work_fn);
 static struct ble_gap_event_listener s_listener;
 static const struct pbl_bt_adv_config *s_config;
-static bool s_connected;
+//! Links up; advertising pauses once they reach the configured maximum.
+static uint8_t s_num_connected;
 static const struct pbl_bt_adv *s_airing;
 static bool s_airing_short;
 static uint64_t s_churn_window_start;
@@ -91,7 +92,9 @@ static void prv_update(void) {
   bool short_interval;
   int rc;
 
-  if (s_config != nullptr && !s_connected) {
+  const uint8_t max_connections =
+      (s_config != nullptr && s_config->max_connections > 1U) ? s_config->max_connections : 1U;
+  if (s_config != nullptr && s_num_connected < max_connections) {
     for (size_t i = 0; i < s_config->num_advs; i++) {
       if (s_config->advs[i]->enabled) {
         adv = s_config->advs[i];
@@ -178,10 +181,14 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
   if (s_config != nullptr) {
     if (event->type == BLE_GAP_EVENT_CONNECT) {
       /* A connection that failed ended the advertising all the same. */
-      s_connected = (event->connect.status == 0);
+      if (event->connect.status == 0 && s_num_connected < UINT8_MAX) {
+        s_num_connected++;
+      }
       prv_set_airing(nullptr, false);
     } else {
-      s_connected = false;
+      if (s_num_connected > 0U) {
+        s_num_connected--;
+      }
       prv_resume();
     }
     prv_update();
@@ -198,7 +205,7 @@ void pbl_bt_adv_start(const struct pbl_bt_adv_config *config) {
     config->advs[i]->short_until = 0U;
   }
   s_config = config;
-  s_connected = false;
+  s_num_connected = 0;
   s_airing = nullptr;
   s_churn_count = 0;
   pbl_mutex_unlock(&s_lock);
@@ -246,7 +253,7 @@ void pbl_bt__adv_handle_sync(void) {
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   if (s_config != nullptr) {
     /* The controller forgot what it aired. */
-    s_connected = false;
+    s_num_connected = 0;
     prv_set_airing(nullptr, false);
     prv_update();
   }

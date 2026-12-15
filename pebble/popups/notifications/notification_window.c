@@ -5,6 +5,9 @@
 
 #include "notification_window_private.h"
 #include "notifications_presented_list.h"
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include "notification_sender_popup.h"
+#endif
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -49,6 +52,9 @@
 #include <pebble/services/notifications/alerts_preferences_private.h>
 #include <pebble/services/notifications/alerts_private.h>
 #include <pebble/services/notifications/ancs/ancs_filtering.h>
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include <pebble/services/notifications/ancs/ancs_notifications.h>
+#endif
 #include <pebble/services/notifications/do_not_disturb.h>
 #include <pebble/services/notifications/notification_image.h>
 #include <pebble/services/notifications/notification_storage.h>
@@ -99,6 +105,9 @@ static void prv_handle_notification_removed_common(Uuid *, NotificationType);
 static bool prv_should_pop_due_to_inactivity(void);
 
 static void prv_do_notification_vibe(NotificationWindowData *data, Uuid *id);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+static void prv_dismiss_older_from_same_sender(const Uuid *id);
+#endif
 
 /////////////////////
 // Helpers
@@ -151,6 +160,24 @@ static TimelineItem *prv_get_current_notification(NotificationWindowData *data) 
   TimelineItem *item = (TimelineItem *)layout_get_context(current);
   return item;
 }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! The current notification has been seen: clear it on the iOS device that posted it.
+static void prv_handle_seen(NotificationWindowData *data) {
+  if (!alerts_preferences_get_notification_clear_on_device()) {
+    return;
+  }
+  ancs_notifications_clear_on_devices(prv_get_current_notification(data), true /* keep */);
+}
+
+static void prv_handle_user_interaction(NotificationWindowData *data) {
+  data->user_interacted = true;
+  prv_handle_seen(data);
+}
+
+static void prv_delete_action_cb(ActionMenu *action_menu, const ActionMenuItem *item,
+                                 void *context);
+#endif
 
 static void prv_draw_dnd_icon(struct Layer *layer, GContext *ctx) {
   if (!s_in_use) {
@@ -726,6 +753,11 @@ PBL_T_STATIC LayoutLayer *prv_get_layout_handler(SwapLayer *swap_layer, int8_t r
       PBL_LOG_ERR("Failed to read notification");
       goto cleanup;
     }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+    if (data->is_modal) {
+      item = notification_sender_popup_merge(item);
+    }
+#endif
   } else if (type == NotificationReminder) {
     // validate reminder
     int rv = reminder_db_read_item(item, id);
@@ -903,6 +935,12 @@ static bool prv_should_show_action_in_action_menu(NotificationWindowData *data,
 
 static bool prv_should_provide_action_menu_for_item(NotificationWindowData *data,
                                                     const TimelineItem *item) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // Stored notifications can always be deleted
+  if (!data->is_modal) {
+    return true;
+  }
+#endif
   for (int i = 0; i < item->action_group.num_actions; i++) {
     TimelineItemAction *action = &item->action_group.actions[i];
     if (prv_should_show_action_in_action_menu(data, item, action)) {
@@ -1095,8 +1133,14 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
                                        (notifications_presented_list_count() > 1));
   const bool has_quiet_time_action = true; // Always true
   const bool has_ancs_mute_action = prv_has_mute_action(item);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  const bool has_delete_action = !window_data->is_modal;
+#else
+  const bool has_delete_action = false;
+#endif
 
   uint8_t num_local_actions = 0;
+  num_local_actions += (has_delete_action) ? 1 : 0;
   num_local_actions += (has_snooze_action) ? 1 : 0;
   num_local_actions += (has_dismiss_all_action) ? 1 : 0;
   num_local_actions += (has_quiet_time_action) ? 1 : 0;
@@ -1105,6 +1149,7 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
   uint8_t num_item_specific_actions = num_timeline_actions;
   num_item_specific_actions += (has_snooze_action) ? 1 : 0;
   num_item_specific_actions += (has_ancs_mute_action) ? 1 : 0;
+  num_item_specific_actions += (has_delete_action) ? 1 : 0;
 
   // Create root level
   uint8_t num_actions = num_timeline_actions + num_local_actions;
@@ -1124,6 +1169,12 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
   if (dismiss_action) {
     timeline_actions_add_action_to_root_level(dismiss_action, root_level);
   }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (has_delete_action) {
+    action_menu_level_add_action(root_level, pbl_i18n_get("Delete", root_level),
+                                 prv_delete_action_cb, window_data);
+  }
+#endif
   if (has_snooze_action) {
     action_menu_level_add_action(root_level, pbl_i18n_get("Snooze", root_level),
                                  prv_snooze_reminder_cb, window_data);
@@ -1195,6 +1246,24 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
   return root_level;
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+// Stored notifications: delete from the watch, and from the device if it is still there.
+static void prv_delete_action_cb(ActionMenu *action_menu, const ActionMenuItem *item,
+                                 void *context) {
+  NotificationWindowData *window_data = item->action_data;
+  TimelineItem *notification = prv_get_current_notification(window_data);
+  if (!notification) {
+    return;
+  }
+  Uuid id = notification->header.id;
+  ancs_notifications_clear_on_devices(notification, false /* keep */);
+  notification_storage_remove(&id);
+  notifications_handle_notification_removed(&id);
+  action_menu_close(action_menu, true /* animated */);
+  prv_pop_notification_window(window_data);
+}
+#endif
+
 static void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item,
                                       void *context) {
   NotificationWindowData *data = &s_notification_window_data;
@@ -1203,6 +1272,9 @@ static void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuI
 
 static void prv_select_single_click_handler(ClickRecognizerRef recognizer, void *data) {
   NotificationWindowData *window_data = data;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_handle_user_interaction(window_data);
+#endif
 
   TimelineItem *item = prv_get_current_notification(window_data);
   if (!prv_should_provide_action_menu_for_item(window_data, item)) {
@@ -1240,6 +1312,9 @@ static void prv_select_long_click_handler(ClickRecognizerRef recognizer, void *d
 
 static void prv_back_button_single_click_handler(ClickRecognizerRef recognizer, void *data) {
   NotificationWindowData *window_data = data;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_handle_user_interaction(window_data);
+#endif
   prv_pop_notification_window(window_data);
 }
 
@@ -1409,6 +1484,12 @@ static void prv_layout_did_appear_handler(SwapLayer *swap_layer, LayoutLayer *la
   Uuid *id = &n->header.id;
   notifications_presented_list_set_current(id);
   timeline_action_endpoint_send_displayed_item(id);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // Opened in history, or shown in a popup the wearer is using
+  if (!data->is_modal || data->user_interacted) {
+    prv_handle_seen(data);
+  }
+#endif
 #if NOTIFICATION_IMAGE_SUPPORTED
   prv_maybe_request_notification_image(layout, n);
 #endif
@@ -1437,6 +1518,9 @@ static void prv_update_colors_handler(SwapLayer *swap_layer, GColor bg_color,
 
 static void prv_interaction_handler(SwapLayer *swap_layer, void *context) {
   NotificationWindowData *data = context;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  prv_handle_user_interaction(data);
+#endif
   prv_refresh_pop_timer(data);
 }
 
@@ -1509,6 +1593,9 @@ static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all) 
   data->pop_timer_is_final = false;
   data->is_modal = is_modal;
   data->allow_dismiss_all = allow_dismiss_all;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  data->user_interacted = false;
+#endif
   data->notification_app_id = UUID_INVALID;
   data->peek_layer_timer = EVENTED_TIMER_INVALID_ID;
   data->peek_animation = nullptr;
@@ -1622,7 +1709,17 @@ void notification_window_init(bool is_modal) {
 
 void notification_window_init_history(bool allow_dismiss_all) {
   prv_init_notification_window(false, allow_dismiss_all);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  s_notification_window_data.history_subset = false;
+#endif
 }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+void notification_window_init_history_subset(void) {
+  prv_init_notification_window(false, false /* allow_dismiss_all */);
+  s_notification_window_data.history_subset = true;
+}
+#endif
 
 void notification_window_show() {
   if (s_notification_window_data.is_modal) {
@@ -1700,6 +1797,13 @@ static void prv_handle_action_result(PebbleSysNotificationActionResult *action_r
 
   // the notification has been acted on. Remove it.
   NotificationWindowData *data = &s_notification_window_data;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if ((action_result->type == ActionResultTypeSuccessANCSDismiss) && data->is_modal &&
+      !data->window_frozen && notification_sender_popup_enabled() &&
+      uuid_equal(&action_result->id, notifications_presented_list_current())) {
+    prv_dismiss_older_from_same_sender(&action_result->id);
+  }
+#endif
   notification_storage_set_status(&action_result->id, TimelineItemStatusActioned);
   data->notifications_modified = true;
 
@@ -1788,6 +1892,65 @@ static bool prv_notification_is_phone_silent(Uuid *id) {
   return is_phone_silent;
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! The new card shows the sender's earlier messages, so drop their own cards
+static int prv_remove_presented_from_same_sender(Uuid *id) {
+  if (!notification_sender_popup_enabled()) {
+    return 0;
+  }
+  const int count = notifications_presented_list_count();
+  if (count == 0) {
+    return 0;
+  }
+  Uuid *same = applib_malloc(sizeof(Uuid) * count);
+  if (!same) {
+    return 0;
+  }
+  int num_same = 0;
+  Uuid *first = notifications_presented_list_first();
+  for (int i = 0; i < count; i++) {
+    Uuid *presented = notifications_presented_list_relative(first, i);
+    if (!uuid_is_invalid(presented) &&
+        (notifications_presented_list_get_type(presented) == NotificationMobile) &&
+        !uuid_equal(presented, id) && notification_sender_popup_same_sender(presented, id)) {
+      same[num_same++] = *presented;
+    }
+  }
+  for (int i = 0; i < num_same; i++) {
+    notifications_presented_list_remove(&same[i]);
+  }
+  applib_free(same);
+  return num_same;
+}
+
+//! Dismissing a sender card also dismisses the earlier messages it shows
+static void prv_dismiss_older_from_same_sender(const Uuid *id) {
+  TimelineItem item;
+  if (!notification_storage_get(id, &item)) {
+    return;
+  }
+  Uuid older[NOTIFICATION_SENDER_POPUP_MAX_MESSAGES - 1];
+  const int num_older = notification_sender_popup_older_ids(&item, older, PBL_ARRAY_SIZE(older));
+  timeline_item_free_allocated_buffer(&item);
+
+  for (int i = 0; i < num_older; i++) {
+    TimelineItem older_item;
+    if (!notification_storage_get(&older[i], &older_item)) {
+      continue;
+    }
+    const TimelineItemAction *dismiss = timeline_item_find_dismiss_action(&older_item);
+    if (dismiss) {
+      timeline_enable_ancs_bulk_action_mode(true);
+      timeline_enable_async_remote_action_mode(true);
+      timeline_invoke_action(&older_item, dismiss, nullptr);
+      timeline_enable_async_remote_action_mode(false);
+      timeline_enable_ancs_bulk_action_mode(false);
+    }
+    timeline_item_free_allocated_buffer(&older_item);
+  }
+}
+#endif
+
 static void prv_handle_notification_added_common(Uuid *id, NotificationType type) {
   NotificationWindowData *data = &s_notification_window_data;
   prv_log_notification_vibe("received", id);
@@ -1822,7 +1985,18 @@ static void prv_handle_notification_added_common(Uuid *id, NotificationType type
   bool is_new = !window_stack_contains_window(window_stack, &data->window);
   bool in_view = window_is_on_screen(&data->window);
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  const bool removed_same_sender =
+      (type == NotificationMobile) && (prv_remove_presented_from_same_sender(id) > 0);
+#endif
+
   prv_notification_window_add_notification(id, type);
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (removed_same_sender && !is_new && !in_view) {
+    prv_reload_swap_layer(data);
+  }
+#endif
 
   if (is_new) {
     data->first_notif_loaded = false;
@@ -1959,6 +2133,11 @@ void app_notification_window_add_new_notification_by_id(Uuid *id) {
   if (!s_in_use || data->is_modal) {
     return;
   }
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  if (data->history_subset) {
+    return;
+  }
+#endif
 
   bool should_focus = (app_window_stack_get_top_window() == &data->window);
   notification_window_add_notification_by_id(id);

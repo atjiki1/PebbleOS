@@ -118,9 +118,15 @@ static void prv_load_notification_storage(NotificationsData *data) {
 
   char sender[ATTRIBUTE_TITLE_MAX_LEN + 1];
   char title[ATTRIBUTE_TITLE_MAX_LEN + 1];
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  char app_id[ATTRIBUTE_TITLE_MAX_LEN + 1];
+#endif
   Attribute attributes[] = {
     {.id = AttributeIdSender, .cstring = sender},
     {.id = AttributeIdTitle, .cstring = title},
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+    {.id = AttributeIdiOSAppIdentifier, .cstring = app_id},
+#endif
   };
   AttributeList attr_list = {
     .num_attributes = PBL_ARRAY_SIZE(attributes),
@@ -240,7 +246,11 @@ static void prv_add_row_notifications(const NotificationHistoryRow *row) {
 
 static bool prv_push_group_notification_window(const NotificationGroupWindow *group_window,
                                                uint16_t index) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  notification_window_init_history_subset();
+#else
   notification_window_init_history(false);
+#endif
   if (notification_window_is_modal()) {
     return false;
   }
@@ -253,14 +263,81 @@ static bool prv_push_group_notification_window(const NotificationGroupWindow *gr
   return true;
 }
 
+static void prv_update_text_layer_visibility(NotificationsData *data);
+
+// The first row clears the group; the notifications follow.
+#define GROUP_CLEAR_ROWS 1
+
+static GFont prv_group_window_sender_font(void) {
+  return system_theme_get_font(TextStyleFont_MenuCellTitle);
+}
+
+static GFont prv_group_window_clear_font(void) {
+  return system_theme_get_font(TextStyleFont_Caption);
+}
+
+static void prv_group_window_clear_confirmed(ClickRecognizerRef recognizer, void *context) {
+  NotificationsData *data = s_data;
+  NotificationGroupWindow *group_window = data->group_window;
+  if (group_window) {
+    for (uint16_t i = 0; i < group_window->count; i++) {
+      notification_storage_remove(&group_window->notification_ids[i]);
+      notifications_history_remove(&data->history, &group_window->notification_ids[i]);
+    }
+    app_window_stack_remove(&group_window->window, false);
+  }
+  if (data->actionable_dialog) {
+    actionable_dialog_pop(data->actionable_dialog);
+  }
+  menu_layer_reload_data(&data->menu_layer);
+  menu_layer_set_selected_index(&data->menu_layer, MenuIndex(0, 0), MenuRowAlignTop, false);
+  prv_update_text_layer_visibility(data);
+}
+
+static void prv_group_window_clear_click_config(void *context) {
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_group_window_clear_confirmed);
+}
+
+static void prv_group_window_clear_dialog_unloaded(void *context) {
+  NotificationsData *data = context;
+  data->actionable_dialog = nullptr;
+}
+
+static void prv_group_window_clear_push(NotificationsData *data) {
+  ActionableDialog *actionable_dialog = actionable_dialog_create("Clear Group");
+  actionable_dialog_set_click_config_provider(actionable_dialog,
+                                              prv_group_window_clear_click_config);
+  actionable_dialog_set_action_bar_type(actionable_dialog, DialogActionBarConfirm, nullptr);
+  Dialog *dialog = actionable_dialog_get_dialog(actionable_dialog);
+  /// Asks whether to clear the notifications of one sender from the watch
+  dialog_set_text(dialog, pbl_i18n_get("Clear this group?", data));
+  TimelineResourceInfo timeline_res = {
+    .res_id = TIMELINE_RESOURCE_GENERIC_QUESTION,
+  };
+  AppResourceInfo icon_res_info;
+  timeline_resources_get_id(&timeline_res, TimelineResourceSizeLarge, &icon_res_info);
+  dialog_set_icon(dialog, icon_res_info.res_id);
+  dialog_set_icon_animate_direction(dialog, DialogIconAnimationFromRight);
+  dialog_set_callbacks(dialog,
+                       &(DialogCallbacks){
+                         .unload = prv_group_window_clear_dialog_unloaded,
+                       },
+                       data);
+  app_actionable_dialog_push(actionable_dialog);
+  data->actionable_dialog = actionable_dialog;
+}
+
 static uint16_t prv_group_window_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
                                               void *context) {
   NotificationGroupWindow *group_window = context;
-  return group_window->count;
+  return group_window->count + GROUP_CLEAR_ROWS;
 }
 
 static int16_t prv_group_window_get_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index,
                                                 void *context) {
+  if (cell_index->row < GROUP_CLEAR_ROWS) {
+    return fonts_get_font_height(prv_group_window_clear_font()) + 12;
+  }
   const GFont subtitle_font = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
   const GFont caption_font = system_theme_get_font(TextStyleFont_Caption);
   const int16_t saved_height =
@@ -271,13 +348,24 @@ static int16_t prv_group_window_get_cell_height(MenuLayer *menu_layer, MenuIndex
 static void prv_group_window_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
                                       void *context) {
   NotificationGroupWindow *group_window = context;
-  if (cell_index->row >= group_window->count) {
+  if (cell_index->row < GROUP_CLEAR_ROWS) {
+    const GFont font = prv_group_window_clear_font();
+    GRect box = cell_layer->bounds;
+    box.origin.y +=
+        (box.size.h - fonts_get_font_height(font)) / 2 - fonts_get_font_cap_offset(font);
+    /// Clears the notifications of one sender, at the top of that sender's list
+    graphics_draw_text(ctx, pbl_i18n_get("Clear Group", group_window), font, box,
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+    return;
+  }
+  const uint16_t index = cell_index->row - GROUP_CLEAR_ROWS;
+  if (index >= group_window->count) {
     return;
   }
 
   LoadedNotificationNode *loaded_node = prv_loaded_notification_list_load_item(
       &group_window->notifications_data->loaded_notification_list,
-      &group_window->notification_ids[cell_index->row]);
+      &group_window->notification_ids[index]);
   if (!loaded_node) {
     return;
   }
@@ -301,25 +389,39 @@ static void prv_group_window_draw_row(GContext *ctx, const Layer *cell_layer, Me
 
 static void prv_group_window_select(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
   NotificationGroupWindow *group_window = context;
-  if (cell_index->row < group_window->count) {
-    prv_push_group_notification_window(group_window, cell_index->row);
+  if (cell_index->row < GROUP_CLEAR_ROWS) {
+    prv_group_window_clear_push(group_window->notifications_data);
+    return;
+  }
+  const uint16_t index = cell_index->row - GROUP_CLEAR_ROWS;
+  if (index < group_window->count) {
+    prv_push_group_notification_window(group_window, index);
   }
 }
 
 static void prv_group_window_load(Window *window) {
   NotificationGroupWindow *group_window = window_get_user_data(window);
+  const GFont sender_font = prv_group_window_sender_font();
+  const int16_t sender_height = fonts_get_font_height(sender_font) + 8;
   GRect sender_frame = window->layer.bounds;
-  sender_frame.size.h = MENU_CELL_BASIC_HEADER_HEIGHT;
-  text_layer_init_with_parameters(&group_window->sender_layer, &sender_frame, group_window->sender,
-                                  fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GColorBlack,
+  sender_frame.size.h = sender_height;
+#if PBL_RECT
+  // In line with the rows' text below
+  const int16_t sender_inset = menu_cell_basic_horizontal_inset();
+  sender_frame.origin.x += sender_inset;
+  sender_frame.size.w -= sender_inset * 2;
+#endif
+  text_layer_init_with_parameters(&group_window->sender_layer, &sender_frame,
+                                  notifications_history_group_label(group_window->sender),
+                                  sender_font, GColorBlack,
                                   GColorWhite,
                                   PBL_IF_RECT_ELSE(GTextAlignmentLeft, GTextAlignmentCenter),
                                   GTextOverflowModeTrailingEllipsis);
 
   MenuLayer *menu_layer = &group_window->menu_layer;
   GRect menu_frame = window->layer.bounds;
-  menu_frame.origin.y += MENU_CELL_BASIC_HEADER_HEIGHT;
-  menu_frame.size.h -= MENU_CELL_BASIC_HEADER_HEIGHT;
+  menu_frame.origin.y += sender_height;
+  menu_frame.size.h -= sender_height;
   menu_layer_init(menu_layer, &menu_frame);
   menu_layer_set_callbacks(menu_layer, group_window,
                            &(MenuLayerCallbacks){
@@ -335,7 +437,9 @@ static void prv_group_window_load(Window *window) {
   menu_layer_set_scroll_wrap_around(menu_layer, false);
   layer_add_child(&window->layer, menu_layer_get_layer(menu_layer));
   layer_add_child(&window->layer, &group_window->sender_layer.layer);
-  menu_layer_set_selected_index(menu_layer, MenuIndex(0, 0), MenuRowAlignTop, false);
+  // Start on the newest notification, below the clear row
+  menu_layer_set_selected_index(menu_layer, MenuIndex(0, GROUP_CLEAR_ROWS), MenuRowAlignNone,
+                                false);
 }
 
 static void prv_group_window_unload(Window *window) {
@@ -393,6 +497,18 @@ static bool prv_push_notification_window(NotificationsData *data) {
   notification_window_show();
   return true;
 }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+static void prv_push_single_notification_window(const Uuid *id) {
+  notification_window_init_history_subset();
+  if (notification_window_is_modal()) {
+    return;
+  }
+  notification_window_add_notification_by_id((Uuid *)id);
+  notification_window_show();
+  notification_window_focus_notification((Uuid *)id, false /* animated */);
+}
+#endif
 
 ///////////////////
 // Confirm Dialog
@@ -656,6 +772,14 @@ static void prv_select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, vo
     return;
   }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // Grouped by sender: a single row opens just that notification
+  if (notifications_data->history.group_by_sender) {
+    prv_push_single_notification_window(notifications_history_row_get_latest_id(row));
+    return;
+  }
+#endif
+
   bool success = prv_push_notification_window(notifications_data);
   if (!success) {
     // Bail if a notification came in ahead of us and created a modal window
@@ -708,7 +832,7 @@ static int16_t prv_get_cell_height(struct MenuLayer *menu_layer, MenuIndex *cell
 }
 
 static const char *prv_get_group_title(NotificationsData *data, const NotificationHistoryRow *row) {
-  const char *sender = row->group.sender;
+  const char *sender = notifications_history_group_label(row->group.sender);
   /// Notification sender followed by the number of grouped notifications
   const char *format = pbl_i18n_get("%s (%u)", data);
   const int title_length = snprintf(nullptr, 0, format, sender, (unsigned int)row->group.count);
@@ -854,8 +978,9 @@ static void prv_group_window_remove_notification(NotificationsData *data, const 
 
     menu_layer_reload_data(&group_window->menu_layer);
     const uint16_t selected_row = (i < group_window->count) ? i : group_window->count - 1;
-    menu_layer_set_selected_index(&group_window->menu_layer, MenuIndex(0, selected_row),
-                                  MenuRowAlignCenter, false);
+    menu_layer_set_selected_index(&group_window->menu_layer,
+                                  MenuIndex(0, selected_row + GROUP_CLEAR_ROWS), MenuRowAlignCenter,
+                                  false);
     return;
   }
 }
@@ -888,7 +1013,8 @@ static void prv_group_window_add_notification(NotificationsData *data, const Uui
           group_window->notification_ids[member_index] = *id;
           group_window->count++;
           menu_layer_reload_data(&group_window->menu_layer);
-          menu_layer_set_selected_index(&group_window->menu_layer, MenuIndex(0, member_index),
+          menu_layer_set_selected_index(&group_window->menu_layer,
+                                        MenuIndex(0, member_index + GROUP_CLEAR_ROWS),
                                         MenuRowAlignCenter, false);
           return;
         }

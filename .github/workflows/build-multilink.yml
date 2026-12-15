@@ -1,0 +1,134 @@
+# Test builds of the multi-link port (fork only).
+name: Build multi-link
+
+on:
+  push:
+    branches: [ml-v448, ml-v448-ci]
+  workflow_dispatch:
+
+concurrency:
+  group: build-multilink-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/coredevices/pebbleos-docker:v18
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [obelix@pvt, getafix@dvt2]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Mark Github workspace as safe
+        run: git config --system --add safe.directory "${GITHUB_WORKSPACE}"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Fetch tags
+        run: git fetch --tags --force
+
+      # Report the official version, as releases do, so the app offers no update
+      - name: Version tag
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' HEAD 2>/dev/null ||
+                git ls-remote --tags https://github.com/coredevices/PebbleOS.git 'v*' |
+                  sed 's|.*refs/tags/||; s|\^{}||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          git config --system user.name ci
+          git config --system user.email ci@localhost
+          git tag -f -a "${tag}" -m "${tag}" HEAD
+          git describe --tags HEAD
+
+      - name: Install Python dependencies
+        run: |
+          pip install -U pip
+          pip install -r requirements.txt
+
+      - name: Configure
+        run: >
+          pbl configure --board '${{ matrix.board }}' -DCONFIG_FIRMWARE_SLOT=0 -DCONFIG_RELEASE=y
+          -DCONFIG_BT_MULTI_LINK_EXPERIMENT=y
+
+      - name: Build
+        run: pbl build
+
+      - name: Bundle
+        run: pbl bundle
+
+      - name: Collect
+        id: collect
+        run: |
+          name=$(printf '%s' '${{ matrix.board }}' | tr @ _)
+          mkdir -p out
+          cp build/normal_${name}_*.pbz out/
+          cp build/pebbleos.elf "out/debug_${name}.elf"
+          cp build/log.dict.json "out/debug_${name}_loghash_dict.json"
+          echo "name=${name}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: multilink-${{ steps.collect.outputs.name }}
+          path: out/
+
+  # A pre-release holds the latest test build: release assets download without signing in.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BARK_KEY: ${{ secrets.BARK_KEY }}
+      RELEASE: multilink-test
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          ls -l artifacts
+          notes="Test build of ${GITHUB_REF_NAME} at ${GITHUB_SHA::8}, not a release."
+          if gh release view "${RELEASE}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE}" artifacts/* --clobber -R "${GITHUB_REPOSITORY}"
+            gh release edit "${RELEASE}" -R "${GITHUB_REPOSITORY}" --notes "${notes}"
+            gh release view "${RELEASE}" -R "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name' |
+              while read -r asset; do
+                if [ ! -e "artifacts/${asset}" ]; then
+                  gh release delete-asset "${RELEASE}" "${asset}" -y -R "${GITHUB_REPOSITORY}"
+                fi
+              done
+          else
+            gh release create "${RELEASE}" artifacts/* -R "${GITHUB_REPOSITORY}" --prerelease \
+              --target "${GITHUB_SHA}" --title "Multi-link test build" --notes "${notes}"
+          fi
+
+      - name: Notify (Bark)
+        if: env.BARK_KEY != ''
+        run: |
+          body=$(python3 -c 'import json,os; print(json.dumps({"device_key": os.environ["BARK_KEY"], "title": "Pebble 시험 펌웨어", "body": "새 시험 빌드 준비됨 (" + os.environ["GITHUB_SHA"][:8] + "). multilink-test에서 받아 사이드로드하세요.", "group": "pebble-multilink", "url": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/tag/" + os.environ["RELEASE"]}))')
+          curl -sS -X POST https://api.day.app/push -H 'Content-Type: application/json; charset=utf-8' -d "${body}" > /dev/null
+
+  notify-failure:
+    needs: [build, publish]
+    if: failure()
+    runs-on: ubuntu-24.04
+    env:
+      BARK_KEY: ${{ secrets.BARK_KEY }}
+    steps:
+      - name: Notify (Bark)
+        if: env.BARK_KEY != ''
+        run: |
+          body=$(python3 -c 'import json,os; print(json.dumps({"device_key": os.environ["BARK_KEY"], "title": "Pebble 시험 펌웨어 빌드 실패", "body": "시험 빌드가 실패했습니다. 확인이 필요합니다.", "group": "pebble-multilink", "url": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]}))')
+          curl -sS -X POST https://api.day.app/push -H 'Content-Type: application/json; charset=utf-8' -d "${body}" > /dev/null
