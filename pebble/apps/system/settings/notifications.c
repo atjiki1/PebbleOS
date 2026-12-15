@@ -41,6 +41,7 @@ enum NotificationsItem {
   NotificationsItemGroupBySender,
 #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
   NotificationsItemPopupBySender,
+  NotificationsItemClearOnDevice,
 #endif
   NotificationsItemStatusBarStyle,
   NotificationsItem_Count,
@@ -423,6 +424,15 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
           [alerts_preferences_get_notification_popup_grouping_range()];
       break;
     }
+    case NotificationsItemClearOnDevice: {
+      /// Notification settings item: clear a notification seen on the watch from the phone
+      title = pbl_i18n_noop("Clear on Phone");
+      /// Value of Clear on Phone: once the notification was seen on the watch
+      subtitle = alerts_preferences_get_notification_clear_on_device()
+                     ? pbl_i18n_noop("After Viewing")
+                     : pbl_i18n_noop("Off");
+      break;
+    }
 #endif
     case NotificationsItemStatusBarStyle: {
       /// String within Settings->Notifications that selects the notification status bar style
@@ -476,6 +486,10 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
 #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
     case NotificationsItemPopupBySender:
       prv_notification_popup_grouping_range_menu_push(data);
+      break;
+    case NotificationsItemClearOnDevice:
+      alerts_preferences_set_notification_clear_on_device(
+          !alerts_preferences_get_notification_clear_on_device());
       break;
 #endif
     case NotificationsItemStatusBarStyle:

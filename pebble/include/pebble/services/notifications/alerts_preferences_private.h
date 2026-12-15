@@ -192,6 +192,16 @@ NotificationGroupingRange alerts_preferences_get_notification_popup_grouping_ran
  */
 void alerts_preferences_set_notification_popup_grouping_range(NotificationGroupingRange range);
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+/**
+ * @brief Whether a notification seen on the watch is cleared from the notification centre of
+ * the iOS device that posted it (default true).
+ */
+bool alerts_preferences_get_notification_clear_on_device(void);
+
+void alerts_preferences_set_notification_clear_on_device(bool enable);
+#endif
+
 /** @brief Style of the clock in the notification window status bar. */
 typedef enum {
   /** Regular clock (default). */

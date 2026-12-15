@@ -122,6 +122,11 @@ static NotificationGroupingRange s_notification_grouping_range = NotificationGro
 static NotificationGroupingRange s_notification_popup_grouping_range =
     NotificationGroupingRange_Never;
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#define PREF_KEY_NOTIF_CLEAR_ON_DEVICE "notifClearOnDevice"
+static bool s_notification_clear_on_device = true;
+#endif
+
 #define PREF_KEY_NOTIF_STATUS_BAR_STYLE "notifStatusBarStyle"
 static NotificationStatusBarStyle s_notification_status_bar_style =
     NotificationStatusBarStyle_Default;
@@ -489,6 +494,9 @@ void alerts_preferences_init(void) {
   RESTORE_PREF(PREF_KEY_NOTIF_DISMISSAL_SYNC, s_notification_dismissal_sync);
   RESTORE_PREF(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
   RESTORE_PREF(PREF_KEY_NOTIF_POPUP_GROUPING_RANGE, s_notification_popup_grouping_range);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  RESTORE_PREF(PREF_KEY_NOTIF_CLEAR_ON_DEVICE, s_notification_clear_on_device);
+#endif
   RESTORE_PREF(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
   RESTORE_PREF(PREF_KEY_NOTIF_TEXT_SIZE, s_notification_content_size);
   RESTORE_PREF(PREF_KEY_DND_AUTO_DISMISS, s_dnd_auto_dismiss);
@@ -625,6 +633,17 @@ void alerts_preferences_set_notification_popup_grouping_range(NotificationGroupi
   s_notification_popup_grouping_range = range;
   SET_PREF(PREF_KEY_NOTIF_POPUP_GROUPING_RANGE, s_notification_popup_grouping_range);
 }
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+bool alerts_preferences_get_notification_clear_on_device(void) {
+  return s_notification_clear_on_device;
+}
+
+void alerts_preferences_set_notification_clear_on_device(bool enable) {
+  s_notification_clear_on_device = enable;
+  SET_PREF(PREF_KEY_NOTIF_CLEAR_ON_DEVICE, s_notification_clear_on_device);
+}
+#endif
 
 NotificationStatusBarStyle alerts_preferences_get_notification_status_bar_style(void) {
   return s_notification_status_bar_style;
@@ -1022,6 +1041,9 @@ void alerts_preferences_handle_blob_db_event(PebbleBlobDBEvent *event) {
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_DISMISSAL_SYNC, s_notification_dismissal_sync);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_POPUP_GROUPING_RANGE, s_notification_popup_grouping_range);
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  RELOAD_IF_MATCH(PREF_KEY_NOTIF_CLEAR_ON_DEVICE, s_notification_clear_on_device);
+#endif
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_TEXT_SIZE, s_notification_content_size);
   RELOAD_IF_MATCH(PREF_KEY_DND_MOTION_BACKLIGHT, s_dnd_motion_backlight);
