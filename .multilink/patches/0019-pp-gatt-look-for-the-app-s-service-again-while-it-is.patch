@@ -1,7 +1,7 @@
-From 4b97b072ccc3a9d08cb57045ce758aa85343daff Mon Sep 17 00:00:00 2001
+From cabab725ba6ce1a79a366cf5af305ac24a46749f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 5 Dec 2026 23:55:27 +0900
-Subject: [PATCH 19/20] pp/gatt: look for the app's service again while it is
+Subject: [PATCH 19/24] pp/gatt: look for the app's service again while it is
  missing
 
 When the phone's Bluetooth restarts, the link can come back before the Pebble app
@@ -17,7 +17,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  1 file changed, 73 insertions(+)
 
 diff --git a/subsys/pp/transports/gatt/ppogatt.c b/subsys/pp/transports/gatt/ppogatt.c
-index 440d9ddf..7b44ca34 100644
+index 24116e31..0988e2cb 100644
 --- a/subsys/pp/transports/gatt/ppogatt.c
 +++ b/subsys/pp/transports/gatt/ppogatt.c
 @@ -23,6 +23,7 @@
@@ -108,7 +108,7 @@ index 440d9ddf..7b44ca34 100644
        if (event->status == 0) {
          pbl_pp_gatt_handle_service_discovered(event->instance);
          // An app of the phone may host one more.
-@@ -1347,6 +1414,9 @@ static void prv_forward_discover(uint8_t instance) {
+@@ -1351,6 +1418,9 @@ static void prv_forward_discover(uint8_t instance) {
  
  static void prv_forward_stop(void) {
    ++s_forward_generation;
@@ -118,7 +118,7 @@ index 440d9ddf..7b44ca34 100644
    prv_forward_init();
    for (int i = 0; i < FORWARD_SERVICES_MAX; i++) {
      pbl_bt_gattc_service_stop(&s_forward_services[i]);
-@@ -1357,6 +1427,9 @@ void pbl_pp_gatt_discover(uint16_t conn_handle) {
+@@ -1361,6 +1431,9 @@ void pbl_pp_gatt_discover(uint16_t conn_handle) {
    PBL_ASSERTN(pbl_pp_main_is_current());
    prv_forward_stop();
    s_forward_conn_handle = conn_handle;

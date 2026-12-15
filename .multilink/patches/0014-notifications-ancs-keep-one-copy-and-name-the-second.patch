@@ -1,7 +1,7 @@
-From 2fc769d5f60bed6603d6f617834900992702b5ea Mon Sep 17 00:00:00 2001
+From e691f6a5242c42f3039132b506d9948eda99b72b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 12:24:03 +0900
-Subject: [PATCH 14/20] notifications/ancs: keep one copy and name the second
+Subject: [PATCH 14/24] notifications/ancs: keep one copy and name the second
  device
 
 The phone and the second device often post the same notification. A hash of app id,

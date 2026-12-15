@@ -1,0 +1,203 @@
+From f27710f134a7cff15afe46ac0f15835103b01c00 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 21:05:25 +0900
+Subject: [PATCH 24/24] notifications: delete stored notifications and clear
+ seen ones on the phone
+
+Stored notifications showed no iOS actions in their menu, so none could be removed one
+by one. Their menu now always opens and has Delete: the notification leaves the watch,
+and the device's notification centre if it came over the current connection.
+
+With Clear on Phone, a notification counts as seen once opened from history, or once
+shown in a popup after a button was pressed in it; it is then cleared on its device and
+kept on the watch. A popup that times out untouched clears nothing.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../notifications/notification_window.c       | 76 +++++++++++++++++++
+ .../notification_window_private.h             |  2 +
+ 2 files changed, 78 insertions(+)
+
+diff --git a/pebble/popups/notifications/notification_window.c b/pebble/popups/notifications/notification_window.c
+index 33f7bce9..f298d77a 100644
+--- a/pebble/popups/notifications/notification_window.c
++++ b/pebble/popups/notifications/notification_window.c
+@@ -52,6 +52,9 @@
+ #include <pebble/services/notifications/alerts_preferences_private.h>
+ #include <pebble/services/notifications/alerts_private.h>
+ #include <pebble/services/notifications/ancs/ancs_filtering.h>
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++#include <pebble/services/notifications/ancs/ancs_notifications.h>
++#endif
+ #include <pebble/services/notifications/do_not_disturb.h>
+ #include <pebble/services/notifications/notification_image.h>
+ #include <pebble/services/notifications/notification_storage.h>
+@@ -158,6 +161,24 @@ static TimelineItem *prv_get_current_notification(NotificationWindowData *data)
+   return item;
+ }
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++//! The current notification has been seen: clear it on the iOS device that posted it.
++static void prv_handle_seen(NotificationWindowData *data) {
++  if (!alerts_preferences_get_notification_clear_on_device()) {
++    return;
++  }
++  ancs_notifications_clear_on_devices(prv_get_current_notification(data), true /* keep */);
++}
++
++static void prv_handle_user_interaction(NotificationWindowData *data) {
++  data->user_interacted = true;
++  prv_handle_seen(data);
++}
++
++static void prv_delete_action_cb(ActionMenu *action_menu, const ActionMenuItem *item,
++                                 void *context);
++#endif
++
+ static void prv_draw_dnd_icon(struct Layer *layer, GContext *ctx) {
+   if (!s_in_use) {
+     return;
+@@ -914,6 +935,12 @@ static bool prv_should_show_action_in_action_menu(NotificationWindowData *data,
+ 
+ static bool prv_should_provide_action_menu_for_item(NotificationWindowData *data,
+                                                     const TimelineItem *item) {
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // Stored notifications can always be deleted
++  if (!data->is_modal) {
++    return true;
++  }
++#endif
+   for (int i = 0; i < item->action_group.num_actions; i++) {
+     TimelineItemAction *action = &item->action_group.actions[i];
+     if (prv_should_show_action_in_action_menu(data, item, action)) {
+@@ -1106,8 +1133,14 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
+                                        (notifications_presented_list_count() > 1));
+   const bool has_quiet_time_action = true; // Always true
+   const bool has_ancs_mute_action = prv_has_mute_action(item);
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  const bool has_delete_action = !window_data->is_modal;
++#else
++  const bool has_delete_action = false;
++#endif
+ 
+   uint8_t num_local_actions = 0;
++  num_local_actions += (has_delete_action) ? 1 : 0;
+   num_local_actions += (has_snooze_action) ? 1 : 0;
+   num_local_actions += (has_dismiss_all_action) ? 1 : 0;
+   num_local_actions += (has_quiet_time_action) ? 1 : 0;
+@@ -1116,6 +1149,7 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
+   uint8_t num_item_specific_actions = num_timeline_actions;
+   num_item_specific_actions += (has_snooze_action) ? 1 : 0;
+   num_item_specific_actions += (has_ancs_mute_action) ? 1 : 0;
++  num_item_specific_actions += (has_delete_action) ? 1 : 0;
+ 
+   // Create root level
+   uint8_t num_actions = num_timeline_actions + num_local_actions;
+@@ -1135,6 +1169,12 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
+   if (dismiss_action) {
+     timeline_actions_add_action_to_root_level(dismiss_action, root_level);
+   }
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  if (has_delete_action) {
++    action_menu_level_add_action(root_level, pbl_i18n_get("Delete", root_level),
++                                 prv_delete_action_cb, window_data);
++  }
++#endif
+   if (has_snooze_action) {
+     action_menu_level_add_action(root_level, pbl_i18n_get("Snooze", root_level),
+                                  prv_snooze_reminder_cb, window_data);
+@@ -1206,6 +1246,24 @@ static ActionMenuLevel *prv_create_action_menu_for_item(TimelineItem *item,
+   return root_level;
+ }
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++// Stored notifications: delete from the watch, and from the device if it is still there.
++static void prv_delete_action_cb(ActionMenu *action_menu, const ActionMenuItem *item,
++                                 void *context) {
++  NotificationWindowData *window_data = item->action_data;
++  TimelineItem *notification = prv_get_current_notification(window_data);
++  if (!notification) {
++    return;
++  }
++  Uuid id = notification->header.id;
++  ancs_notifications_clear_on_devices(notification, false /* keep */);
++  notification_storage_remove(&id);
++  notifications_handle_notification_removed(&id);
++  action_menu_close(action_menu, true /* animated */);
++  prv_pop_notification_window(window_data);
++}
++#endif
++
+ static void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item,
+                                       void *context) {
+   NotificationWindowData *data = &s_notification_window_data;
+@@ -1214,6 +1272,9 @@ static void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuI
+ 
+ static void prv_select_single_click_handler(ClickRecognizerRef recognizer, void *data) {
+   NotificationWindowData *window_data = data;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  prv_handle_user_interaction(window_data);
++#endif
+ 
+   TimelineItem *item = prv_get_current_notification(window_data);
+   if (!prv_should_provide_action_menu_for_item(window_data, item)) {
+@@ -1251,6 +1312,9 @@ static void prv_select_long_click_handler(ClickRecognizerRef recognizer, void *d
+ 
+ static void prv_back_button_single_click_handler(ClickRecognizerRef recognizer, void *data) {
+   NotificationWindowData *window_data = data;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  prv_handle_user_interaction(window_data);
++#endif
+   prv_pop_notification_window(window_data);
+ }
+ 
+@@ -1420,6 +1484,12 @@ static void prv_layout_did_appear_handler(SwapLayer *swap_layer, LayoutLayer *la
+   Uuid *id = &n->header.id;
+   notifications_presented_list_set_current(id);
+   timeline_action_endpoint_send_displayed_item(id);
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  // Opened in history, or shown in a popup the wearer is using
++  if (!data->is_modal || data->user_interacted) {
++    prv_handle_seen(data);
++  }
++#endif
+ #if NOTIFICATION_IMAGE_SUPPORTED
+   prv_maybe_request_notification_image(layout, n);
+ #endif
+@@ -1448,6 +1518,9 @@ static void prv_update_colors_handler(SwapLayer *swap_layer, GColor bg_color,
+ 
+ static void prv_interaction_handler(SwapLayer *swap_layer, void *context) {
+   NotificationWindowData *data = context;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  prv_handle_user_interaction(data);
++#endif
+   prv_refresh_pop_timer(data);
+ }
+ 
+@@ -1520,6 +1593,9 @@ static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all)
+   data->pop_timer_is_final = false;
+   data->is_modal = is_modal;
+   data->allow_dismiss_all = allow_dismiss_all;
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  data->user_interacted = false;
++#endif
+   data->notification_app_id = UUID_INVALID;
+   data->peek_layer_timer = EVENTED_TIMER_INVALID_ID;
+   data->peek_animation = nullptr;
+diff --git a/pebble/popups/notifications/notification_window_private.h b/pebble/popups/notifications/notification_window_private.h
+index 16344a66..e6d13f27 100644
+--- a/pebble/popups/notifications/notification_window_private.h
++++ b/pebble/popups/notifications/notification_window_private.h
+@@ -24,6 +24,8 @@ typedef struct NotificationWindowData {
+ #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+   //! History window showing a chosen set only (one sender, or one notification)
+   bool history_subset;
++  //! A button was pressed in the popup: what it shows from then on has been seen
++  bool user_interacted;
+ #endif
+   bool allow_dismiss_all;
+   bool window_frozen; // Don't pop when performing an action via a hotkey until the action completes
+-- 
+2.43.0
+

@@ -49,6 +49,21 @@ Two settings under Settings → Notifications. Both take Never / 1 Day / 1 Week 
 - While this setting is on:
   - Opening a group lets you scroll through that sender's messages only.
   - Opening a single row shows just that notification. Back returns to the list.
+  - A group shows the sender's name large at the top. The Clear Group row below it clears that
+    sender's notifications from the watch, after a confirmation.
+
+**Deleting a stored notification**: open it and press Select; the menu has Delete.
+- It leaves the watch, and the notification centre of the iPhone or iPad that posted it if it
+  came over the current connection.
+- The message itself (SMS, chat, mail) stays in its app. Only the notification goes.
+
+**Clear on Phone**: a new setting in this firmware, After Viewing (default) or Off.
+- A notification seen on the watch is cleared from the iPhone's or iPad's notification centre.
+  It stays on the watch.
+- Seen means a button was pressed in its popup, or it was opened from the stored notifications.
+  A popup that closes by itself untouched clears nothing.
+- When the iPhone and the iPad both posted it, both copies are cleared.
+- Only notifications received over the current connection can be cleared.
 
 **Popup by Sender**: a new setting in this firmware.
 - The popup for a new message also shows that sender's earlier messages with their times, up to
@@ -136,14 +151,18 @@ the tag is removed from `.multilink/HOLD` and the release is built.
 | 0018 | Store the second device's name next to its bonding |
 | 0019 | Look for the Pebble app's service again while it is missing, e.g. after the phone's Bluetooth restarts |
 | 0020 | Log when reconnection advertising turns on or off, and whether it solicits ANCS |
+| 0021 | Larger sender name in a group, and a Clear Group row that clears that sender's notifications from the watch |
+| 0022 | Clear a notification of the current connection on the iPhone or iPad that posted it (and the other device's copy) |
+| 0023 | Setting Clear on Phone (After Viewing by default) |
+| 0024 | Delete in a stored notification's menu; clear notifications seen on the watch from the phone |
 
-The code lives in the `ml-v448` branch: these patches on top of v4.48.1, plus the test build
+The code lives in the `ml-v448` branch: these patches on top of v4.48.3, plus the test build
 workflow. The branches `multi-link-experiment` and `ml-grouping` hold the patches for v4.47
 and earlier, from before the Bluetooth stack was rewritten.
 
 To regenerate the patches (leaving out the CI commits):
 
-    git format-patch v4.48.1..ml-v448 -o .multilink/patches  # then drop the "ci:" patches
+    git format-patch v4.48.3..ml-v448 -o .multilink/patches  # then drop the "ci:" patches
 
 ## 7. Known limitations
 

@@ -1,0 +1,133 @@
+From a795c91b2686c3f4ce3e151a967bc638a0f77303 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 21:05:25 +0900
+Subject: [PATCH 23/24] settings/notifications: add Clear on Phone
+
+A setting, After Viewing by default, for clearing a notification seen on the watch from
+the notification centre of the iOS device that posted it.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/apps/system/settings/notifications.c   | 14 ++++++++++++
+ .../alerts_preferences_private.h              | 10 +++++++++
+ .../notifications/alerts_preferences.c        | 22 +++++++++++++++++++
+ 3 files changed, 46 insertions(+)
+
+diff --git a/pebble/apps/system/settings/notifications.c b/pebble/apps/system/settings/notifications.c
+index b0929064..0ef6ed22 100644
+--- a/pebble/apps/system/settings/notifications.c
++++ b/pebble/apps/system/settings/notifications.c
+@@ -41,6 +41,7 @@ enum NotificationsItem {
+   NotificationsItemGroupBySender,
+ #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+   NotificationsItemPopupBySender,
++  NotificationsItemClearOnDevice,
+ #endif
+   NotificationsItemStatusBarStyle,
+   NotificationsItem_Count,
+@@ -423,6 +424,15 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
+           [alerts_preferences_get_notification_popup_grouping_range()];
+       break;
+     }
++    case NotificationsItemClearOnDevice: {
++      /// Notification settings item: clear a notification seen on the watch from the phone
++      title = pbl_i18n_noop("Clear on Phone");
++      /// Value of Clear on Phone: once the notification was seen on the watch
++      subtitle = alerts_preferences_get_notification_clear_on_device()
++                     ? pbl_i18n_noop("After Viewing")
++                     : pbl_i18n_noop("Off");
++      break;
++    }
+ #endif
+     case NotificationsItemStatusBarStyle: {
+       /// String within Settings->Notifications that selects the notification status bar style
+@@ -477,6 +487,10 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
+     case NotificationsItemPopupBySender:
+       prv_notification_popup_grouping_range_menu_push(data);
+       break;
++    case NotificationsItemClearOnDevice:
++      alerts_preferences_set_notification_clear_on_device(
++          !alerts_preferences_get_notification_clear_on_device());
++      break;
+ #endif
+     case NotificationsItemStatusBarStyle:
+       prv_status_bar_style_menu_push(data);
+diff --git a/pebble/include/pebble/services/notifications/alerts_preferences_private.h b/pebble/include/pebble/services/notifications/alerts_preferences_private.h
+index 270e1780..e4cf28a0 100644
+--- a/pebble/include/pebble/services/notifications/alerts_preferences_private.h
++++ b/pebble/include/pebble/services/notifications/alerts_preferences_private.h
+@@ -192,6 +192,16 @@ NotificationGroupingRange alerts_preferences_get_notification_popup_grouping_ran
+  */
+ void alerts_preferences_set_notification_popup_grouping_range(NotificationGroupingRange range);
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++/**
++ * @brief Whether a notification seen on the watch is cleared from the notification centre of
++ * the iOS device that posted it (default true).
++ */
++bool alerts_preferences_get_notification_clear_on_device(void);
++
++void alerts_preferences_set_notification_clear_on_device(bool enable);
++#endif
++
+ /** @brief Style of the clock in the notification window status bar. */
+ typedef enum {
+   /** Regular clock (default). */
+diff --git a/pebble/services/notifications/alerts_preferences.c b/pebble/services/notifications/alerts_preferences.c
+index d6aea63e..0009c744 100644
+--- a/pebble/services/notifications/alerts_preferences.c
++++ b/pebble/services/notifications/alerts_preferences.c
+@@ -122,6 +122,11 @@ static NotificationGroupingRange s_notification_grouping_range = NotificationGro
+ static NotificationGroupingRange s_notification_popup_grouping_range =
+     NotificationGroupingRange_Never;
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++#define PREF_KEY_NOTIF_CLEAR_ON_DEVICE "notifClearOnDevice"
++static bool s_notification_clear_on_device = true;
++#endif
++
+ #define PREF_KEY_NOTIF_STATUS_BAR_STYLE "notifStatusBarStyle"
+ static NotificationStatusBarStyle s_notification_status_bar_style =
+     NotificationStatusBarStyle_Default;
+@@ -489,6 +494,9 @@ void alerts_preferences_init(void) {
+   RESTORE_PREF(PREF_KEY_NOTIF_DISMISSAL_SYNC, s_notification_dismissal_sync);
+   RESTORE_PREF(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
+   RESTORE_PREF(PREF_KEY_NOTIF_POPUP_GROUPING_RANGE, s_notification_popup_grouping_range);
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  RESTORE_PREF(PREF_KEY_NOTIF_CLEAR_ON_DEVICE, s_notification_clear_on_device);
++#endif
+   RESTORE_PREF(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
+   RESTORE_PREF(PREF_KEY_NOTIF_TEXT_SIZE, s_notification_content_size);
+   RESTORE_PREF(PREF_KEY_DND_AUTO_DISMISS, s_dnd_auto_dismiss);
+@@ -626,6 +634,17 @@ void alerts_preferences_set_notification_popup_grouping_range(NotificationGroupi
+   SET_PREF(PREF_KEY_NOTIF_POPUP_GROUPING_RANGE, s_notification_popup_grouping_range);
+ }
+ 
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++bool alerts_preferences_get_notification_clear_on_device(void) {
++  return s_notification_clear_on_device;
++}
++
++void alerts_preferences_set_notification_clear_on_device(bool enable) {
++  s_notification_clear_on_device = enable;
++  SET_PREF(PREF_KEY_NOTIF_CLEAR_ON_DEVICE, s_notification_clear_on_device);
++}
++#endif
++
+ NotificationStatusBarStyle alerts_preferences_get_notification_status_bar_style(void) {
+   return s_notification_status_bar_style;
+ }
+@@ -1022,6 +1041,9 @@ void alerts_preferences_handle_blob_db_event(PebbleBlobDBEvent *event) {
+   RELOAD_IF_MATCH(PREF_KEY_NOTIF_DISMISSAL_SYNC, s_notification_dismissal_sync);
+   RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
+   RELOAD_IF_MATCH(PREF_KEY_NOTIF_POPUP_GROUPING_RANGE, s_notification_popup_grouping_range);
++#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
++  RELOAD_IF_MATCH(PREF_KEY_NOTIF_CLEAR_ON_DEVICE, s_notification_clear_on_device);
++#endif
+   RELOAD_IF_MATCH(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
+   RELOAD_IF_MATCH(PREF_KEY_NOTIF_TEXT_SIZE, s_notification_content_size);
+   RELOAD_IF_MATCH(PREF_KEY_DND_MOTION_BACKLIGHT, s_dnd_motion_backlight);
+-- 
+2.43.0
+
