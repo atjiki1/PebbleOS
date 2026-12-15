@@ -24,6 +24,8 @@ typedef struct NotificationWindowData {
 #if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
   //! History window showing a chosen set only (one sender, or one notification)
   bool history_subset;
+  //! A button was pressed in the popup: what it shows from then on has been seen
+  bool user_interacted;
 #endif
   bool allow_dismiss_all;
   bool window_frozen; // Don't pop when performing an action via a hotkey until the action completes
