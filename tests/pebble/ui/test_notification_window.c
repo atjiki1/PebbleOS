@@ -1383,3 +1383,47 @@ void test_notification_window__huge_paging(void) {
   prv_prepare_canvas_and_render_notification_windows(2 /* num_down_scrolls */);
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 }
+
+void test_notification_window__exp_long_korean_title(void) {
+  s_test_data = (NotificationWindowTestData){
+    .icon_id = TIMELINE_RESOURCE_NOTIFICATION_GENERIC,
+    .title = "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우",
+    .body = "Body",
+    .background_color = GColorPictonBlue,
+  };
+  prv_prepare_canvas_and_render_notification_windows(0);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_notification_window__exp_short_korean_title(void) {
+  s_test_data = (NotificationWindowTestData){
+    .icon_id = TIMELINE_RESOURCE_NOTIFICATION_GENERIC,
+    .title = "홍길동",
+    .body = "Body",
+    .background_color = GColorPictonBlue,
+  };
+  prv_prepare_canvas_and_render_notification_windows(0);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_notification_window__exp_long_cjk_title(void) {
+  s_test_data = (NotificationWindowTestData){
+    .icon_id = TIMELINE_RESOURCE_NOTIFICATION_GENERIC,
+    .title = "世界世界世界世界世界世界世界世界世界世界世界世界",
+    .body = "Body",
+    .background_color = GColorPictonBlue,
+  };
+  prv_prepare_canvas_and_render_notification_windows(0);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_notification_window__exp_long_latin_word_title(void) {
+  s_test_data = (NotificationWindowTestData){
+    .icon_id = TIMELINE_RESOURCE_NOTIFICATION_GENERIC,
+    .title = "Supercalifragilisticexpialidocious",
+    .body = "Body",
+    .background_color = GColorPictonBlue,
+  };
+  prv_prepare_canvas_and_render_notification_windows(0);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
