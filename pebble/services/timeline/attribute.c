@@ -11,7 +11,7 @@
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
-#define MAX_LENGTH_TITLE            (64)
+#define MAX_LENGTH_TITLE            (128)
 #define MAX_LENGTH_SUBTITLE         (64)
 #define MAX_LENGTH_BODY             (512)
 #define MAX_LENGTH_ANCS_ACTION      (1)
