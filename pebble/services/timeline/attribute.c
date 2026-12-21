@@ -101,6 +101,17 @@ static AttributeType prv_attribute_type(AttributeId id) {
   }
 }
 
+//! Shortens a cut string so it does not end inside a UTF-8 character.
+static uint16_t prv_utf8_cut_length(const uint8_t *str, uint16_t cut_length, uint16_t length) {
+  if (cut_length >= length) {
+    return cut_length;
+  }
+  while ((cut_length > 0) && ((str[cut_length] & 0xC0) == 0x80)) {
+    cut_length--;
+  }
+  return cut_length;
+}
+
 static bool prv_deserialize_attribute(char **buffer, char *const buf_end, const uint8_t **cursor,
                                       const uint8_t *payload_end, Attribute *notif_attr) {
   SerializedAttributeHeader *attribute = (SerializedAttributeHeader *)*cursor;
@@ -120,6 +131,7 @@ static bool prv_deserialize_attribute(char **buffer, char *const buf_end, const 
       } else {
         attr_length = attribute->length;
       }
+      attr_length = prv_utf8_cut_length(*cursor, attr_length, attribute->length);
       *buffer += attr_length + 1;
       PBL_ASSERTN(*buffer <= buf_end);
       memcpy(notif_attr->cstring, *cursor, attr_length);

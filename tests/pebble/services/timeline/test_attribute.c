@@ -807,3 +807,31 @@ void test_attribute__weather_pin_kind_deserializes(void) {
   cl_assert_equal_i(result.num_attributes, 2);
   cl_assert_equal_i(attribute_get_uint8(&result, AttributeIdWeatherPinKind, 0), 2);
 }
+
+void test_attribute__long_title_keeps_whole_characters(void) {
+  // 24 Korean letters, 72 bytes: the 64-byte cut lands inside the 22nd letter
+  static const char name[] = "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우";
+  const size_t name_len = sizeof(name) - 1;
+  cl_assert_equal_i(name_len, 72);
+  uint8_t serialized[3 + sizeof(name)];
+  serialized[0] = AttributeIdTitle;
+  serialized[1] = (uint8_t)name_len;
+  serialized[2] = 0;
+  memcpy(&serialized[3], name, name_len);
+  const uint8_t *end = serialized + 3 + name_len;
+
+  const uint8_t *buffer_size_cursor = serialized;
+  const int32_t buffer_size =
+      attribute_get_buffer_size_for_serialized_attributes(1, &buffer_size_cursor, end);
+  cl_assert(buffer_size > 0);
+
+  Attribute attribute_buffer[1];
+  char data_buffer[buffer_size];
+  AttributeList result;
+  cl_assert(prv_deserialize(serialized, 3 + name_len, 1, attribute_buffer, data_buffer,
+                            buffer_size, &result));
+  const char *title = attribute_get_string(&result, AttributeIdTitle, nullptr);
+  cl_assert(title);
+  cl_assert_equal_i(strlen(title), 63);
+  cl_assert_equal_i(strncmp(title, name, 63), 0);
+}
