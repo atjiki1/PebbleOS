@@ -123,3 +123,21 @@ void test_notifications_history_ios__long_titles_match_their_stored_prefix(void)
   cl_assert_equal_i(notifications_history_get_row_count(&s_history), 1);
   cl_assert_equal_i(prv_row(0)->group.count, 2);
 }
+
+void test_notifications_history_ios__long_korean_names_keep_whole_characters(void) {
+  // 72 bytes: the 64-byte cut falls inside a character
+  static const char name[] = "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우";
+  char stored_name[ATTRIBUTE_TITLE_MAX_LEN + 1];
+  memcpy(stored_name, name, ATTRIBUTE_TITLE_MAX_LEN);
+  stored_name[ATTRIBUTE_TITLE_MAX_LEN] = '\0';
+
+  prv_add_ios(1, 100, "com.apple.MobileSMS", stored_name);
+  prv_add_ios(2, 200, "com.apple.MobileSMS", name);
+
+  cl_assert_equal_i(notifications_history_get_row_count(&s_history), 1);
+  NotificationHistoryRow *row = prv_row(0);
+  cl_assert_equal_i(row->group.count, 2);
+  const char *label = notifications_history_group_label(row->group.sender);
+  cl_assert_equal_i(strlen(label), 63);
+  cl_assert(strncmp(label, name, 63) == 0);
+}

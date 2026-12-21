@@ -3,6 +3,7 @@
 
 #include "notifications_history.h"
 
+#include <stdint.h>
 #include <string.h>
 
 #include <pbl/util/math.h>
@@ -36,6 +37,26 @@ static int prv_member_comparator(void *a, void *b) {
                              &((NotificationHistoryMember *)b)->entry);
 }
 
+//! Drops a UTF-8 sequence cut short at the end, which would keep the name from being drawn.
+static void prv_drop_partial_utf8(char *str) {
+  const size_t len = strlen(str);
+  size_t start = len;
+  while (start > 0 && (len - start) < 3 && (((uint8_t)str[start - 1]) & 0xC0) == 0x80) {
+    start--;
+  }
+  if (start == 0) {
+    return;
+  }
+  const uint8_t lead = (uint8_t)str[start - 1];
+  if (lead < 0xC0) {
+    return;
+  }
+  const size_t needed = (lead >= 0xF0) ? 4 : (lead >= 0xE0) ? 3 : 2;
+  if (len - (start - 1) < needed) {
+    str[start - 1] = '\0';
+  }
+}
+
 static const char *prv_group_sender_for_item(const TimelineItem *item, char *buffer,
                                              size_t buffer_size) {
   static const Uuid s_android_notifications_source = UUID_NOTIFICATIONS_DATA_SOURCE;
@@ -61,6 +82,7 @@ static const char *prv_group_sender_for_item(const TimelineItem *item, char *buf
   const size_t max_len = PBL_MIN(buffer_size - 1, (size_t)ATTRIBUTE_TITLE_MAX_LEN);
   strncpy(buffer, sender, max_len);
   buffer[max_len] = '\0';
+  prv_drop_partial_utf8(buffer);
   string_strip_trailing_whitespace(buffer, buffer);
   char *start = (char *)string_strip_leading_whitespace(buffer);
 
