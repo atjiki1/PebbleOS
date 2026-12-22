@@ -1,0 +1,83 @@
+From 68e29892e740730b06f4c1bd608cfaf4d005837c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:35:01 +0900
+Subject: [PATCH 27/27] services/timeline: keep titles up to 128 bytes when
+ loaded
+
+Notification titles are stored whole, up to the 128-byte ANCS limit,
+but were cut to 64 bytes when read back. A long Korean name lost its last
+letters in the banner of an opened notification, even while scrolling.
+Buffers are sized to the actual length, so short titles use no more memory.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/services/timeline/attribute.c          |  2 +-
+ .../pebble/services/timeline/test_attribute.c | 32 ++++++++++++++++---
+ 2 files changed, 28 insertions(+), 6 deletions(-)
+
+diff --git a/pebble/services/timeline/attribute.c b/pebble/services/timeline/attribute.c
+index 871813b4..faf1f1f7 100644
+--- a/pebble/services/timeline/attribute.c
++++ b/pebble/services/timeline/attribute.c
+@@ -11,7 +11,7 @@
+ 
+ PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
+ 
+-#define MAX_LENGTH_TITLE            (64)
++#define MAX_LENGTH_TITLE            (128)
+ #define MAX_LENGTH_SUBTITLE         (64)
+ #define MAX_LENGTH_BODY             (512)
+ #define MAX_LENGTH_ANCS_ACTION      (1)
+diff --git a/tests/pebble/services/timeline/test_attribute.c b/tests/pebble/services/timeline/test_attribute.c
+index 91e1f865..d1ed69f6 100644
+--- a/tests/pebble/services/timeline/test_attribute.c
++++ b/tests/pebble/services/timeline/test_attribute.c
+@@ -809,10 +809,11 @@ void test_attribute__weather_pin_kind_deserializes(void) {
+ }
+ 
+ void test_attribute__long_title_keeps_whole_characters(void) {
+-  // 24 Korean letters, 72 bytes: the 64-byte cut lands inside the 22nd letter
+-  static const char name[] = "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우";
++  // 48 Korean letters, 144 bytes: the 128-byte cut lands inside the 43rd letter
++  static const char name[] = "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우"
++                             "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우";
+   const size_t name_len = sizeof(name) - 1;
+-  cl_assert_equal_i(name_len, 72);
++  cl_assert_equal_i(name_len, 144);
+   uint8_t serialized[3 + sizeof(name)];
+   serialized[0] = AttributeIdTitle;
+   serialized[1] = (uint8_t)name_len;
+@@ -832,6 +833,27 @@ void test_attribute__long_title_keeps_whole_characters(void) {
+                             buffer_size, &result));
+   const char *title = attribute_get_string(&result, AttributeIdTitle, nullptr);
+   cl_assert(title);
+-  cl_assert_equal_i(strlen(title), 63);
+-  cl_assert_equal_i(strncmp(title, name, 63), 0);
++  cl_assert_equal_i(strlen(title), 126);
++  cl_assert_equal_i(strncmp(title, name, 126), 0);
++}
++
++void test_attribute__korean_name_title_is_kept_whole(void) {
++  static const char name[] = "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우";
++  const size_t name_len = sizeof(name) - 1;
++  uint8_t serialized[3 + sizeof(name)];
++  serialized[0] = AttributeIdTitle;
++  serialized[1] = (uint8_t)name_len;
++  serialized[2] = 0;
++  memcpy(&serialized[3], name, name_len);
++  const uint8_t *end = serialized + 3 + name_len;
++
++  const uint8_t *buffer_size_cursor = serialized;
++  const int32_t buffer_size =
++      attribute_get_buffer_size_for_serialized_attributes(1, &buffer_size_cursor, end);
++  Attribute attribute_buffer[1];
++  char data_buffer[buffer_size];
++  AttributeList result;
++  cl_assert(prv_deserialize(serialized, 3 + name_len, 1, attribute_buffer, data_buffer,
++                            buffer_size, &result));
++  cl_assert_equal_s(attribute_get_string(&result, AttributeIdTitle, nullptr), name);
+ }
+-- 
+2.43.0
+

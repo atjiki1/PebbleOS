@@ -1,7 +1,7 @@
-From cabab725ba6ce1a79a366cf5af305ac24a46749f Mon Sep 17 00:00:00 2001
+From 89b9e373871c56947f1911b8fb93585b7fa77afb Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 5 Dec 2026 23:55:27 +0900
-Subject: [PATCH 19/24] pp/gatt: look for the app's service again while it is
+Subject: [PATCH 19/27] pp/gatt: look for the app's service again while it is
  missing
 
 When the phone's Bluetooth restarts, the link can come back before the Pebble app

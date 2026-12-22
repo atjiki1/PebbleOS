@@ -1,7 +1,7 @@
-From ec5ddbb2f897d80348474dc9fae5b319afa50c21 Mon Sep 17 00:00:00 2001
+From 6eff6ccba26862a4f6932dd16ad01765b14ce5e0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 10:23:37 +0900
-Subject: [PATCH 06/24] notifications/ancs: apply removals to this connection's
+Subject: [PATCH 06/27] notifications/ancs: apply removals to this connection's
  notifications
 
 With the multi-link experiment the notifications outlive a restart,

@@ -1,7 +1,7 @@
-From 2b09e41496423a2792dab5879a3b78627254d361 Mon Sep 17 00:00:00 2001
+From b469f290bee9e2a937535b21f401a9e248ea3af6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 10:22:23 +0900
-Subject: [PATCH 05/24] notifications: keep stored notifications over a restart
+Subject: [PATCH 05/27] notifications: keep stored notifications over a restart
 
 With the multi-link experiment, the notifications stay when the watch
 restarts, is switched off and on, or runs out of battery. They are

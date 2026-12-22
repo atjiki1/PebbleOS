@@ -1,0 +1,87 @@
+From 7b3c66fa1ed5e41d92e1d062d71a63f65ac48914 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:05:47 +0900
+Subject: [PATCH 26/27] services/timeline: keep whole characters in cut
+ attribute strings
+
+Stored notification titles are cut to 64 bytes when read back. A long
+Korean name was cut inside a character, leaving invalid UTF-8, so the
+banner of an opened notification showed no name at all. Cut at the last
+whole character instead.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/services/timeline/attribute.c          | 12 ++++++++
+ .../pebble/services/timeline/test_attribute.c | 28 +++++++++++++++++++
+ 2 files changed, 40 insertions(+)
+
+diff --git a/pebble/services/timeline/attribute.c b/pebble/services/timeline/attribute.c
+index 4f9a2863..871813b4 100644
+--- a/pebble/services/timeline/attribute.c
++++ b/pebble/services/timeline/attribute.c
+@@ -101,6 +101,17 @@ static AttributeType prv_attribute_type(AttributeId id) {
+   }
+ }
+ 
++//! Shortens a cut string so it does not end inside a UTF-8 character.
++static uint16_t prv_utf8_cut_length(const uint8_t *str, uint16_t cut_length, uint16_t length) {
++  if (cut_length >= length) {
++    return cut_length;
++  }
++  while ((cut_length > 0) && ((str[cut_length] & 0xC0) == 0x80)) {
++    cut_length--;
++  }
++  return cut_length;
++}
++
+ static bool prv_deserialize_attribute(char **buffer, char *const buf_end, const uint8_t **cursor,
+                                       const uint8_t *payload_end, Attribute *notif_attr) {
+   SerializedAttributeHeader *attribute = (SerializedAttributeHeader *)*cursor;
+@@ -120,6 +131,7 @@ static bool prv_deserialize_attribute(char **buffer, char *const buf_end, const
+       } else {
+         attr_length = attribute->length;
+       }
++      attr_length = prv_utf8_cut_length(*cursor, attr_length, attribute->length);
+       *buffer += attr_length + 1;
+       PBL_ASSERTN(*buffer <= buf_end);
+       memcpy(notif_attr->cstring, *cursor, attr_length);
+diff --git a/tests/pebble/services/timeline/test_attribute.c b/tests/pebble/services/timeline/test_attribute.c
+index 5983185f..91e1f865 100644
+--- a/tests/pebble/services/timeline/test_attribute.c
++++ b/tests/pebble/services/timeline/test_attribute.c
+@@ -807,3 +807,31 @@ void test_attribute__weather_pin_kind_deserializes(void) {
+   cl_assert_equal_i(result.num_attributes, 2);
+   cl_assert_equal_i(attribute_get_uint8(&result, AttributeIdWeatherPinKind, 0), 2);
+ }
++
++void test_attribute__long_title_keeps_whole_characters(void) {
++  // 24 Korean letters, 72 bytes: the 64-byte cut lands inside the 22nd letter
++  static const char name[] = "ㅇㄹㅁㅈㅇㄷㅅㅇ세상에서하나뿐인우리멋진아들시우";
++  const size_t name_len = sizeof(name) - 1;
++  cl_assert_equal_i(name_len, 72);
++  uint8_t serialized[3 + sizeof(name)];
++  serialized[0] = AttributeIdTitle;
++  serialized[1] = (uint8_t)name_len;
++  serialized[2] = 0;
++  memcpy(&serialized[3], name, name_len);
++  const uint8_t *end = serialized + 3 + name_len;
++
++  const uint8_t *buffer_size_cursor = serialized;
++  const int32_t buffer_size =
++      attribute_get_buffer_size_for_serialized_attributes(1, &buffer_size_cursor, end);
++  cl_assert(buffer_size > 0);
++
++  Attribute attribute_buffer[1];
++  char data_buffer[buffer_size];
++  AttributeList result;
++  cl_assert(prv_deserialize(serialized, 3 + name_len, 1, attribute_buffer, data_buffer,
++                            buffer_size, &result));
++  const char *title = attribute_get_string(&result, AttributeIdTitle, nullptr);
++  cl_assert(title);
++  cl_assert_equal_i(strlen(title), 63);
++  cl_assert_equal_i(strncmp(title, name, 63), 0);
++}
+-- 
+2.43.0
+

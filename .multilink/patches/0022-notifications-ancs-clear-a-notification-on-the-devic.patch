@@ -1,7 +1,7 @@
-From 176555c00c7e0f4e13bec33823530b6c3bfbe021 Mon Sep 17 00:00:00 2001
+From 5011a2b7e45907810ebc08fb4ee882582c567c6f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 21:05:18 +0900
-Subject: [PATCH 22/24] notifications/ancs: clear a notification on the device
+Subject: [PATCH 22/27] notifications/ancs: clear a notification on the device
  that posted it
 
 Clears a notification of the current connection from the notification centre of the
