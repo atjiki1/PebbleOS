@@ -1,7 +1,7 @@
-From 7b3c66fa1ed5e41d92e1d062d71a63f65ac48914 Mon Sep 17 00:00:00 2001
+From e5cd67c0d293a01c132b7a1c82ae699d01fa4872 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:05:47 +0900
-Subject: [PATCH 26/27] services/timeline: keep whole characters in cut
+Subject: [PATCH 26/28] services/timeline: keep whole characters in cut
  attribute strings
 
 Stored notification titles are cut to 64 bytes when read back. A long

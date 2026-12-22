@@ -1,7 +1,7 @@
-From d3ef07018f022b36cade94e776fb14427c2cd3a5 Mon Sep 17 00:00:00 2001
+From cee4f280164450d671929ed47402ec3f0ab9f614 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 21:05:17 +0900
-Subject: [PATCH 21/27] apps/notifications: larger sender name and a Clear
+Subject: [PATCH 21/28] apps/notifications: larger sender name and a Clear
  Group row
 
 In a group, the sender's name uses the size of a single row's title instead of a small

@@ -1,0 +1,86 @@
+From 94818b12ad0e4ee6d4d43b0b21b17bae8182bb8c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 22:34:15 +0900
+Subject: [PATCH 28/28] notifications: show the newest message first in the
+ sender popup
+
+The popup that gathers a sender's earlier messages listed them oldest
+first, so the new message was at the bottom of the card. List the new
+message first, followed by the earlier ones from newest to oldest.
+
+Assisted-by: LLM
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ pebble/popups/notifications/notification_sender_popup.c   | 7 +++----
+ pebble/popups/notifications/notification_sender_popup.h   | 2 +-
+ .../notifications/test_notification_sender_popup.c        | 8 ++++----
+ 3 files changed, 8 insertions(+), 9 deletions(-)
+
+diff --git a/pebble/popups/notifications/notification_sender_popup.c b/pebble/popups/notifications/notification_sender_popup.c
+index a14372d6..2cfde506 100644
+--- a/pebble/popups/notifications/notification_sender_popup.c
++++ b/pebble/popups/notifications/notification_sender_popup.c
+@@ -37,11 +37,10 @@ static size_t prv_append_line(char *buffer, size_t size, size_t offset, time_t t
+ size_t notification_sender_popup_format_body(char *buffer, size_t size,
+                                              const NotificationSenderPopupMessage *older,
+                                              int num_older, time_t timestamp, const char *body) {
+-  size_t offset = 0;
+-  for (int i = 0; i < num_older; i++) {
+-    offset += prv_append_line(buffer, size, offset, older[i].timestamp, older[i].body, i > 0);
++  size_t offset = prv_append_line(buffer, size, 0, timestamp, body, false);
++  for (int i = num_older - 1; i >= 0; i--) {
++    offset += prv_append_line(buffer, size, offset, older[i].timestamp, older[i].body, true);
+   }
+-  offset += prv_append_line(buffer, size, offset, timestamp, body, num_older > 0);
+   return offset;
+ }
+ 
+diff --git a/pebble/popups/notifications/notification_sender_popup.h b/pebble/popups/notifications/notification_sender_popup.h
+index cc3cc9af..d1b8a57b 100644
+--- a/pebble/popups/notifications/notification_sender_popup.h
++++ b/pebble/popups/notifications/notification_sender_popup.h
+@@ -22,7 +22,7 @@ typedef struct {
+   const char *body;
+ } NotificationSenderPopupMessage;
+ 
+-//! Writes "<time> <body>" lines, oldest first, ending with the newest message.
++//! Writes "<time> <body>" lines, newest first, starting with the new message.
+ //! @p older is sorted oldest first. Returns the length needed, like snprintf().
+ size_t notification_sender_popup_format_body(char *buffer, size_t size,
+                                              const NotificationSenderPopupMessage *older,
+diff --git a/tests/pebble/apps/system_apps/notifications/test_notification_sender_popup.c b/tests/pebble/apps/system_apps/notifications/test_notification_sender_popup.c
+index 57320a16..c6acc30b 100644
+--- a/tests/pebble/apps/system_apps/notifications/test_notification_sender_popup.c
++++ b/tests/pebble/apps/system_apps/notifications/test_notification_sender_popup.c
+@@ -33,14 +33,14 @@ void test_notification_sender_popup__single_message_has_time(void) {
+   cl_assert_equal_i(length, strlen("9:00 Hi"));
+ }
+ 
+-void test_notification_sender_popup__older_messages_come_first(void) {
++void test_notification_sender_popup__newest_message_comes_first(void) {
+   const NotificationSenderPopupMessage older[] = {
+     {.timestamp = 9 * 3600, .body = "Where are you?"},
+     {.timestamp = 9 * 3600 + 60, .body = "Lunch?"},
+   };
+   char buffer[128];
+   notification_sender_popup_format_body(buffer, sizeof(buffer), older, 2, 10 * 3600, "12:00 ok?");
+-  cl_assert_equal_s(buffer, "9:00 Where are you?\n9:01 Lunch?\n10:00 12:00 ok?");
++  cl_assert_equal_s(buffer, "10:00 12:00 ok?\n9:01 Lunch?\n9:00 Where are you?");
+ }
+ 
+ void test_notification_sender_popup__length_without_buffer(void) {
+@@ -48,9 +48,9 @@ void test_notification_sender_popup__length_without_buffer(void) {
+     {.timestamp = 0, .body = "a"},
+   };
+   const size_t length = notification_sender_popup_format_body(nullptr, 0, older, 1, 60, "b");
+-  cl_assert_equal_i(length, strlen("0:00 a\n0:01 b"));
++  cl_assert_equal_i(length, strlen("0:01 b\n0:00 a"));
+ 
+   char small[8];
+   notification_sender_popup_format_body(small, sizeof(small), older, 1, 60, "b");
+-  cl_assert_equal_s(small, "0:00 a\n");
++  cl_assert_equal_s(small, "0:01 b\n");
+ }
+-- 
+2.43.0
+

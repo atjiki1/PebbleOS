@@ -1,7 +1,7 @@
-From 838529907ed65a18861d2a867dc7f77bec76c9dc Mon Sep 17 00:00:00 2001
+From 9e2625abe8cbed18df4b0f35d6998ca98dfc2807 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 21:05:25 +0900
-Subject: [PATCH 23/27] settings/notifications: add Clear on Phone
+Subject: [PATCH 23/28] settings/notifications: add Clear on Phone
 
 A setting, After Viewing by default, for clearing a notification seen on the watch from
 the notification centre of the iOS device that posted it.

@@ -1,7 +1,7 @@
-From f6d0bb03dc2e189ba7de0c2e653b3299a11e1fee Mon Sep 17 00:00:00 2001
+From db993ef2fcc9d560cb9f4130ce929c44679c50d8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 15:46:43 +0900
-Subject: [PATCH 18/27] bt/bonding: keep the second device's name
+Subject: [PATCH 18/28] bt/bonding: keep the second device's name
 
 The name read from the second device was dropped: the PRF store holds the phone's
 name only. It is now kept in a small file with the device's address, so the Bluetooth

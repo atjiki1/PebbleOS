@@ -1,7 +1,7 @@
-From e187c6aa54e179de8b11d6df5c442efbdde614a5 Mon Sep 17 00:00:00 2001
+From 2907b8b7ce398dfa6d5fdd58650235930f9f36bc Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 11:37:30 +0900
-Subject: [PATCH 08/27] nimble/store: let a bonding stay out of the PRF store
+Subject: [PATCH 08/28] nimble/store: let a bonding stay out of the PRF store
 
 A weak predicate lets the firmware keep a second device's keys out of the PRF store,
 which then keeps the phone's.

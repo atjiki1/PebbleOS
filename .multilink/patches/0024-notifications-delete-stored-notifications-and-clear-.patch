@@ -1,7 +1,7 @@
-From 312ac5747e5383c19b8f9d84c6e39404f17fc643 Mon Sep 17 00:00:00 2001
+From 76e3787ef4c7ca1e6d221ca0b41c6e33f5b01404 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 21:05:25 +0900
-Subject: [PATCH 24/27] notifications: delete stored notifications and clear
+Subject: [PATCH 24/28] notifications: delete stored notifications and clear
  seen ones on the phone
 
 Stored notifications showed no iOS actions in their menu, so none could be removed one

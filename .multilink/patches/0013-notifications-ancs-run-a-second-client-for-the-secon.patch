@@ -1,7 +1,7 @@
-From 95393dc13e1a8ea9ac8f4373c45567056e8d8ae9 Mon Sep 17 00:00:00 2001
+From 9cff01833c98920ad5304a5f656a164a23ea331e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 12:23:11 +0900
-Subject: [PATCH 13/27] notifications/ancs: run a second client for the second
+Subject: [PATCH 13/28] notifications/ancs: run a second client for the second
  device
 
 Under the multi-link experiment the second iOS device's notifications show next to

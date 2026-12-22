@@ -1,7 +1,7 @@
-From 96c2c9f4d3a906d8245a0862b275818f544073c0 Mon Sep 17 00:00:00 2001
+From 40c8dbc2f38a069c657c783d9fc5ccc94e1c5fab Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 14:52:33 +0900
-Subject: [PATCH 16/27] settings/bluetooth: list the phone above the second
+Subject: [PATCH 16/28] settings/bluetooth: list the phone above the second
  device
 
 Paired devices were sorted by name, so an iPad could come before the phone.

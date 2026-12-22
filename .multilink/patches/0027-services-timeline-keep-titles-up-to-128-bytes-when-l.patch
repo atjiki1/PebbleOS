@@ -1,7 +1,7 @@
-From 68e29892e740730b06f4c1bd608cfaf4d005837c Mon Sep 17 00:00:00 2001
+From a086feefc6371ea7a0e079db41c0dcc467ad07fd Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:35:01 +0900
-Subject: [PATCH 27/27] services/timeline: keep titles up to 128 bytes when
+Subject: [PATCH 27/28] services/timeline: keep titles up to 128 bytes when
  loaded
 
 Notification titles are stored whole, up to the 128-byte ANCS limit,

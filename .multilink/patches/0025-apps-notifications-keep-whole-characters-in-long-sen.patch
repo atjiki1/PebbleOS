@@ -1,7 +1,7 @@
-From e489b280f38163630cfc5a2dfa30d16a5d147982 Mon Sep 17 00:00:00 2001
+From 5bd99cddeb72f48bed2e122e5c5460cc3a0518c2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 19:14:15 +0900
-Subject: [PATCH 25/27] apps/notifications: keep whole characters in long
+Subject: [PATCH 25/28] apps/notifications: keep whole characters in long
  sender names
 
 Group keys are cut to the 64 bytes that storage iteration reads. A Korean name longer

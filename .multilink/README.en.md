@@ -158,6 +158,7 @@ the tag is removed from `.multilink/HOLD` and the release is built.
 | 0025 | Fix long Korean sender names cut mid-character and not shown in the group list |
 | 0026 | Fix the title of an opened stored notification not shown when a long name was cut mid-character |
 | 0027 | Keep stored notification titles up to 128 bytes so long names scroll in full |
+| 0028 | Show the new message first in the sender popup, earlier ones newest to oldest |
 
 The code lives in the `ml-v448` branch: these patches on top of v4.48.3, plus the test build
 workflow. The branches `multi-link-experiment` and `ml-grouping` hold the patches for v4.47
