@@ -37,11 +37,10 @@ static size_t prv_append_line(char *buffer, size_t size, size_t offset, time_t t
 size_t notification_sender_popup_format_body(char *buffer, size_t size,
                                              const NotificationSenderPopupMessage *older,
                                              int num_older, time_t timestamp, const char *body) {
-  size_t offset = 0;
-  for (int i = 0; i < num_older; i++) {
-    offset += prv_append_line(buffer, size, offset, older[i].timestamp, older[i].body, i > 0);
+  size_t offset = prv_append_line(buffer, size, 0, timestamp, body, false);
+  for (int i = num_older - 1; i >= 0; i--) {
+    offset += prv_append_line(buffer, size, offset, older[i].timestamp, older[i].body, true);
   }
-  offset += prv_append_line(buffer, size, offset, timestamp, body, num_older > 0);
   return offset;
 }
 

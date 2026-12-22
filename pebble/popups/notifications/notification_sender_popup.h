@@ -22,7 +22,7 @@ typedef struct {
   const char *body;
 } NotificationSenderPopupMessage;
 
-//! Writes "<time> <body>" lines, oldest first, ending with the newest message.
+//! Writes "<time> <body>" lines, newest first, starting with the new message.
 //! @p older is sorted oldest first. Returns the length needed, like snprintf().
 size_t notification_sender_popup_format_body(char *buffer, size_t size,
                                              const NotificationSenderPopupMessage *older,
