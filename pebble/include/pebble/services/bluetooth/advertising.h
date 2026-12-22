@@ -46,3 +46,8 @@ void bt_advertising_set_discoverable(bool discoverable);
 void bt_advertising_set_reconnectable(bool reconnectable);
 
 /** @} */
+
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+/** Airs reconnection while a bonded peer is not connected, and only then. */
+void bt_advertising_refresh_reconnectable(void);
+#endif

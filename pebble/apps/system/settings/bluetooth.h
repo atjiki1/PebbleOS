@@ -20,6 +20,10 @@ typedef struct StoredRemote {
   ListNode list_node;
   char name[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
   StoredRemoteBLE ble;
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  //! Bonded next to the phone
+  bool is_secondary;
+#endif
 } StoredRemote;
 
 struct SettingsBluetoothData;

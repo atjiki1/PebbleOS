@@ -20,6 +20,10 @@
 #include <pebble/services/notifications/notification_storage_private.h>
 #include <pebble/services/timeline/attribute_private.h>
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+#include <system/version.h>
+#endif
+
 PBL_LOG_MODULE_DEFINE(service_notifications, CONFIG_SERVICE_NOTIFICATIONS_LOG_LEVEL);
 
 typedef struct NotificationIterState {
@@ -53,7 +57,79 @@ static int prv_open(struct pbl_fs_file *file, uint32_t flags) {
   return ret;
 }
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! Build ID of the firmware that wrote the notifications
+static const char *BUILD_FILENAME = "/notifbld";
+
+static bool prv_stored_build_matches(void) {
+  size_t build_id_len = 0;
+  const uint8_t *build_id = version_get_build_id(&build_id_len);
+  if (!build_id || (build_id_len == 0) || (build_id_len > 64)) {
+    return false;
+  }
+
+  bool matches = false;
+  struct pbl_fs_file file;
+  if (pbl_fs_open(&file, BUILD_FILENAME, PBL_FS_O_READ) == 0) {
+    uint8_t stored[64];
+    matches = (pbl_fs_size(&file) == (off_t)build_id_len) &&
+              (pbl_fs_read(&file, stored, build_id_len) == (int)build_id_len) &&
+              (memcmp(stored, build_id, build_id_len) == 0);
+    pbl_fs_close(&file);
+  }
+
+  if (!matches && (pbl_fs_open(&file, BUILD_FILENAME,
+                               PBL_FS_O_WRITE | PBL_FS_O_CREATE | PBL_FS_O_REPLACE) == 0)) {
+    if (pbl_fs_truncate(&file, build_id_len) == 0) {
+      pbl_fs_write(&file, build_id, build_id_len);
+    }
+    pbl_fs_close(&file);
+  }
+  return matches;
+}
+
+//! Finds where the stored notifications end; false if the file is missing or looks corrupt
+static bool prv_find_write_offset(uint32_t *write_offset) {
+  struct pbl_fs_file file;
+  if (pbl_fs_open(&file, FILENAME, PBL_FS_O_READ) < 0) {
+    return false;
+  }
+  const off_t size = pbl_fs_size(&file);
+  bool valid = (size == NOTIFICATION_STORAGE_FILE_SIZE);
+  uint32_t offset = 0;
+  while (valid) {
+    SerializedTimelineItemHeader header;
+    const int result = pbl_fs_read(&file, (uint8_t *)&header, sizeof(header));
+    header.common.status = ~header.common.status;
+    if ((result != (int)sizeof(header)) || uuid_is_invalid(&header.common.id)) {
+      break;
+    }
+    const uint32_t next = offset + sizeof(header) + header.payload_length;
+    if ((header.common.status & TimelineItemStatusUnused) ||
+        (header.common.type >= TimelineItemTypeOutOfRange) ||
+        (header.common.layout >= NumLayoutIds) || (next > (uint32_t)size) ||
+        (pbl_fs_seek(&file, header.payload_length, PBL_FS_SEEK_CUR) < 0)) {
+      valid = false;
+      break;
+    }
+    offset = next;
+  }
+  pbl_fs_close(&file);
+  *write_offset = offset;
+  return valid;
+}
+#endif
+
 void notification_storage_init(void) {
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+  // Keep the notifications over a restart, but not over a firmware update
+  uint32_t write_offset = 0;
+  if (prv_stored_build_matches() && prv_find_write_offset(&write_offset)) {
+    s_write_offset = write_offset;
+    PBL_LOG_INFO("Kept stored notifications (%" PRIu32 " bytes)", write_offset);
+    return;
+  }
+#endif
   // Clear notifications storage on reset
   pbl_fs_unlink(FILENAME);
   // Create a new file and close it (removes delay when receiving first notification after boot)

@@ -93,4 +93,17 @@ void ancs_notifications_handle_access_denied(void);
  */
 void ancs_notifications_handle_session_lost(void);
 
+#if defined(CONFIG_BT_MULTI_LINK_EXPERIMENT)
+//! Forgets which notifications came over the phone's connection, or the second device's
+void ancs_notifications_forget_session(bool is_secondary);
+
+/**
+ * Clears a notification from the notification centre of the iOS device that posted it, and the
+ * copy the other device posted, if they came over the current connection. Any task.
+ *
+ * @param keep_on_watch true to keep it on the watch when iOS reports it removed.
+ */
+void ancs_notifications_clear_on_devices(const TimelineItem *item, bool keep_on_watch);
+#endif
+
 /** @} */
